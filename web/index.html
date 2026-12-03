@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RAM Health</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <!-- for Chrome / Edge "Install page as app" and Safari's File > Add to Dock -->
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <meta name="application-name" content="RAM Health">
+  <meta name="apple-mobile-web-app-title" content="RAM Health">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="topbar">
+    <span class="brand"><img src="/static/icon.svg" alt="" width="20" height="20">RAM Health</span>
+    <span id="machine" class="machine"></span>
+    <span id="verdict" class="pill">…</span>
+    <span id="verdict-reason" class="small muted reason"></span>
+    <span class="spacer"></span>
+    <span id="updated" class="updated"></span>
+    <span id="version" class="version"></span>
+  </div>
+  <div id="version-banner" class="version-banner hidden"></div>
+</header>
+
+<main>
+  <div id="error" class="error-banner hidden"></div>
+  <div id="advice" class="callout hidden"></div>
+
+  <div class="grid2">
+    <section class="panel">
+      <div class="head"><h2 id="ram-title">Where the RAM is</h2><span class="spacer"></span><span id="ram-sub" class="muted small"></span></div>
+      <div class="body">
+        <div id="ram-bar"></div>
+        <div id="ram-legend"></div>
+        <div class="small muted label-top">Largest apps</div>
+        <div id="apps-bar"></div>
+        <div id="apps-legend"></div>
+        <div id="ram-stats" class="stats"></div>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="head"><h2>The last hour</h2><span class="spacer"></span><span id="chart-read" class="muted small"></span></div>
+      <div class="body">
+        <div id="chart" class="chart"></div>
+        <div id="chart-legend"></div>
+      </div>
+    </section>
+  </div>
+
+  <section id="demand" class="panel"></section>
+
+  <section class="panel">
+    <div class="head">
+      <h2>What uses the memory</h2>
+      <input id="search" class="search" type="search" placeholder="Find an app or process…" autocomplete="off" spellcheck="false">
+      <span class="muted small">Show</span>
+      <div id="show" class="seg"></div>
+      <span class="spacer"></span>
+      <span id="split-info" class="muted small"></span>
+      <button id="measure" class="btn sm hidden">Measure now</button>
+    </div>
+    <div class="body">
+      <div class="tablewrap">
+        <table class="apps">
+          <thead><tr id="apps-head"></tr></thead>
+          <tbody id="apps-body"></tbody>
+          <tfoot id="apps-foot"></tfoot>
+        </table>
+      </div>
+      <div id="apps-legend-2"></div>
+      <p id="apps-note" class="muted small"></p>
+    </div>
+  </section>
+</main>
+
+<div id="toast-root"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

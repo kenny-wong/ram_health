@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.DS_Store
+# built by packaging/build-dmg.sh
+dist/
+.env*
+.dev.vars*

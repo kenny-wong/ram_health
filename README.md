@@ -1,0 +1,152 @@
+# RAM Health
+
+A small local dashboard that shows what is using your computer's memory, on **Windows** and **macOS**. It works
+out which system it is running on and reads that system's own figures. It needs only Python 3, with no packages
+to install.
+
+![RAM Health on Windows](docs/screenshot.png)
+
+- **A verdict at a glance:** Memory OK, tight or critical, with the reason in plain words and the largest apps
+  named.
+- **Where the RAM is:** apps, compressed memory, the kernel and drivers, shared memory, cache and free space, in
+  one bar.
+- **What uses it:** every app, with helper processes counted under their app (Chrome's renderers, VS Code's
+  helpers, WebView2 windows under the app that opened them). For each app it shows the memory in RAM, the
+  memory compressed or moved to disk, and a trend line for the last hour, so a leak stands out. Click an app to
+  see its processes. Sort by any column, or type in the search box to find an app or process by name or pid
+  (press `/` to jump to it).
+- **The last hour:** a chart of memory in use, compressed memory, and what programs need against the RAM.
+- **Memory needed vs RAM:** what all programs together have asked for compared with the physical RAM. On Windows
+  that is the commit charge, compared with both the RAM and the commit limit.
+
+Version 1.0.0.
+
+## Run it
+
+You need Python 3.9 or newer. On Windows, install it from [python.org](https://www.python.org/downloads/) and
+tick *Add python.exe to PATH*. On a Mac, the `python3` that comes with the Command Line Tools
+(`xcode-select --install`) or Homebrew's is enough.
+
+```bash
+git clone https://github.com/kenny-wong/ram_health.git
+cd ram_health
+```
+
+**Windows** (Command Prompt or PowerShell, in the folder):
+
+```bat
+ram_health start        :: start in the background, without a console window
+ram_health open         :: start if needed and open http://localhost:7789
+ram_health install      :: also start at every sign-in (ram_health uninstall removes that)
+ram_health stop | restart | status | version | log
+ram_health run          :: in the foreground, for debugging
+```
+
+**macOS** (Terminal, in the folder):
+
+```bash
+./ram_health.sh start       # start in the background
+./ram_health.sh open        # start if needed and open http://localhost:7789
+./ram_health.sh install     # a login item (LaunchAgent): starts at login, and again if it crashes
+./ram_health.sh stop | restart | status | version | log | uninstall
+./ram_health.sh run         # in the foreground, for debugging
+```
+
+Or, on either system: `python -m ramhealth.server` and open http://localhost:7789.
+
+For a window and an icon of its own, open the page in Chrome or Edge and choose **Install page as app** (Chrome:
+*Cast, save and share*; Edge: *Apps*). On a Mac, Safari's **File > Add to Dock** does the same.
+
+To update: `git pull`, then reload the page. When the server code changed too, the page shows a
+**Restart server** button.
+
+### Mac app (DMG)
+
+On a Mac, `packaging/build-dmg.sh` builds `dist/RAM-Health.dmg` with **RAM Health.app**, which starts the
+server from its own copy of the code and opens the dashboard. It is signed ad hoc, not with a Developer ID, so
+open it the first time with right-click > **Open**. A managed Mac whose security software allows only programs
+signed with a trusted Developer ID will stop it; use `./ram_health.sh install` there instead.
+
+## What the figures mean
+
+### Windows
+
+- **In RAM** is an app's private working set: its own memory in physical RAM. This is Task Manager's *Memory*
+  column. **Committed** is its private bytes: everything it has asked Windows for. The difference is compressed,
+  in the page file, or reserved and never used.
+- The figures come from the performance counters, which cover services and protected processes too, without
+  administrator rights. App names come from each program's version info ("Google Chrome",
+  "Visual Studio Code").
+- **Where the RAM is** follows Task Manager's split into in use, modified, standby and free. *In use* is split
+  further into apps' private memory, compressed memory (the *Memory Compression* process), the kernel's pools
+  and drivers, and *shared & other*: program files mapped by several processes, GPU memory and the like, which
+  belongs to no single app.
+- **Memory tight / critical** comes from the commit charge against the commit limit (past the limit, programs
+  can no longer get memory), the RAM still available, and pages written to the page file in the last minute.
+
+### macOS
+
+- **Footprint** is Activity Monitor's *Memory* column, read from `top`. Its split into **in RAM** and
+  **compressed or swapped** comes from `vmmap --summary`. `vmmap` takes about 1.7 s per process, so it runs every
+  5 minutes at low priority for processes over 80 MB (at most 45). **Measure now** runs it at once. Root
+  processes (WindowServer, for example) cannot be measured.
+- **Where the RAM is** and **memory needed** use the exact system-wide figures from `vm_stat`. Needed means
+  program memory in RAM, plus compressed or swapped memory at its original size, plus the kernel's wired memory.
+  File cache is left out, because macOS drops it as soon as memory is wanted.
+- **Memory tight / critical** comes from the kernel's own memory pressure level and from what was written to
+  swap in the last minute.
+
+Swap or page file in use is no sign on its own. A page stays there until its program touches it again, so it can
+stay full long after memory came back. RAM Health warns only when the system is writing there *now*, and notes
+leftover swap otherwise.
+
+## Settings
+
+Environment variables. On a Mac, the login item and the app also read them from `~/.config/ram-health/env`
+(`KEY=value` lines).
+
+| Variable | Default |
+|---|---|
+| `RAMHEALTH_PORT` | `7789` |
+| `RAMHEALTH_STATE` | Windows: `%LOCALAPPDATA%\RAM Health`; macOS: `~/.local/state/ram-health` (the log) |
+| `RAMHEALTH_DEBUG` | unset; set it to log every request |
+
+## Safety and privacy
+
+- It listens on the loopback address only (127.0.0.1 and ::1) and answers only a `Host` of localhost.
+- It reads memory figures and process names, and changes nothing on the computer. Its two actions (**Measure
+  now** on a Mac, **Restart server**) need a header that another web page cannot send.
+- Nothing leaves the computer, and nothing is stored but its log.
+
+## Version
+
+The header shows `v1.0.0 · 3f2a9c1`: the version, then a build id that is a hash of the code, so two copies of the
+same version still tell apart. Hover over it to see when the server started. The page code (`web/`) is read from
+disk on every request, so a change there needs only a reload, and the page offers one. The server code
+(`ramhealth/`) needs a restart, and the page offers **Restart server**.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `ramhealth/server.py` | the HTTP server, the background sampler and the JSON view |
+| `ramhealth/model.py` | grouping into apps, the verdict, the swap rate, the last hour (no system calls) |
+| `ramhealth/windows.py` | Windows figures through ctypes: performance counters, Toolhelp, version info |
+| `ramhealth/mac.py` | macOS figures from `top`, `vm_stat`, `sysctl` and `vmmap` |
+| `web/` | the page: plain HTML, CSS and JavaScript, no build step |
+| `ram_health.cmd`, `ram_health.ps1`, `ram_health.pyw` | the Windows launcher |
+| `ram_health.sh` | the macOS launcher |
+| `packaging/` | the Mac app and DMG |
+
+## Tests
+
+```bash
+python -m unittest
+```
+
+The tests cover the parts that decide what the page shows: grouping, the verdict, the swap rate, the history,
+the macOS parsers and the Windows naming, segments and pressure. They run on any system.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
