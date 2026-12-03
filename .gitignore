@@ -5,3 +5,6 @@ __pycache__/
 dist/
 .env*
 .dev.vars*
+node_modules/
+# made by npm run dist: the icon and the bundled Python
+build/

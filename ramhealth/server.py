@@ -222,10 +222,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def restart() -> None:
-    """Start the server again with the code on disk. On macOS the process replaces itself (same pid, so launchd
-    still finds it); on Windows a new process starts and this one ends, and the new one waits for the port."""
+    """Start the server again with the code on disk. Under the desktop app it exits with 3 and the app starts it
+    again. Otherwise, on macOS the process replaces itself (same pid, so launchd still finds it); on Windows a new
+    process starts and this one ends, and the new one waits for the port."""
     time.sleep(0.5)  # let the answer reach the page first
     print("Restarting to load the code on disk", flush=True)
+    if os.environ.get("RAMHEALTH_SUPERVISED"):
+        os._exit(3)   # the desktop app watches for 3 and starts the server again
     cmd = [sys.executable, *(["-B"] if sys.dont_write_bytecode else []), "-m", "ramhealth.server"]
     try:
         if sys.platform == "win32":

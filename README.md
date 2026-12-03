@@ -19,7 +19,7 @@ to install.
 - **Memory needed vs RAM:** what all programs together have asked for compared with the physical RAM. On Windows
   that is the commit charge, compared with both the RAM and the commit limit.
 
-Version 1.0.0.
+Version 1.1.0.
 
 ## Run it
 
@@ -59,6 +59,24 @@ For a window and an icon of its own, open the page in Chrome or Edge and choose 
 
 To update: `git pull`, then reload the page. When the server code changed too, the page shows a
 **Restart server** button.
+
+### Windows desktop app
+
+**RAM Health** can also be installed as a desktop app with its own window, Start menu entry and desktop shortcut.
+The installer carries its own small Python runtime, so the PC needs no Python of its own. To build it you need
+Node.js and Python on the build PC:
+
+```bat
+npm install
+npm run dist      :: dist\RAM-Health-Setup-<version>.exe
+```
+
+Run the setup file. It installs for the current user only, into `%LOCALAPPDATA%\Programs\RAM Health`, and needs no
+administrator rights. The installer is not code-signed, so Windows SmartScreen may warn the first time: choose
+**More info > Run anyway**. The app's server listens on port 7790, so it can run beside the scripts' copy on 7789.
+Closing the window stops it. Uninstall it from **Settings > Apps**.
+
+`npm run app` runs the desktop app from the source, on port 7791.
 
 ### Mac app (DMG)
 
@@ -120,7 +138,7 @@ Environment variables. On a Mac, the login item and the app also read them from 
 
 ## Version
 
-The header shows `v1.0.0 · 3f2a9c1`: the version, then a build id that is a hash of the code, so two copies of the
+The header shows `v1.1.0 · 3f2a9c1`: the version, then a build id that is a hash of the code, so two copies of the
 same version still tell apart. Hover over it to see when the server started. The page code (`web/`) is read from
 disk on every request, so a change there needs only a reload, and the page offers one. The server code
 (`ramhealth/`) needs a restart, and the page offers **Restart server**.
@@ -136,6 +154,9 @@ disk on every request, so a change there needs only a reload, and the page offer
 | `web/` | the page: plain HTML, CSS and JavaScript, no build step |
 | `ram_health.cmd`, `ram_health.ps1`, `ram_health.pyw` | the Windows launcher |
 | `ram_health.sh` | the macOS launcher |
+| `electron/main.js`, `package.json` | the Windows desktop app: Electron starts the Python server and shows the page |
+| `scripts/bundle_python.py` | builds the installer's own Python runtime from the Python that runs it |
+| `scripts/make-icon.mjs` | draws the app icon from `web/icon.svg` |
 | `packaging/` | the Mac app and DMG |
 
 ## Tests
