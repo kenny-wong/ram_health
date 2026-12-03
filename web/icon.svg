@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2342"/>
+      <stop offset="1" stop-color="#141020"/>
+    </linearGradient>
+  </defs>
+  <!-- inside 824x824 with room around it, as the macOS icon grid wants -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <!-- a memory module: the board, its chips, and its contacts -->
+  <rect x="200" y="330" width="624" height="300" rx="34" fill="#7c5cd6"/>
+  <rect x="250" y="385" width="110" height="150" rx="16" fill="#e8e2fb"/>
+  <rect x="400" y="385" width="110" height="150" rx="16" fill="#e8e2fb"/>
+  <rect x="550" y="385" width="110" height="150" rx="16" fill="#c4b5ef"/>
+  <rect x="700" y="385" width="74" height="150" rx="16" fill="#5a3fb8"/>
+  <g fill="#d9a441">
+    <rect x="240" y="630" width="36" height="70" rx="8"/><rect x="306" y="630" width="36" height="70" rx="8"/>
+    <rect x="372" y="630" width="36" height="70" rx="8"/><rect x="438" y="630" width="36" height="70" rx="8"/>
+    <rect x="550" y="630" width="36" height="70" rx="8"/><rect x="616" y="630" width="36" height="70" rx="8"/>
+    <rect x="682" y="630" width="36" height="70" rx="8"/><rect x="748" y="630" width="36" height="70" rx="8"/>
+  </g>
+</svg>
