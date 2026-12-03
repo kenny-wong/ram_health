@@ -1,0 +1,55 @@
+{
+  "name": "ram-health",
+  "productName": "RAM Health",
+  "version": "1.1.0",
+  "private": true,
+  "description": "See what is using the memory of a Windows PC or a Mac: where the RAM is, the last hour, and every app with its processes.",
+  "author": "Kenny Wong",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "python -m unittest",
+    "start": "python -m ramhealth.server",
+    "app": "node scripts/make-icon.mjs --if-missing && electron .",
+    "dist": "node scripts/make-icon.mjs && python scripts/bundle_python.py && electron-builder --win nsis",
+    "icon": "node scripts/make-icon.mjs"
+  },
+  "main": "electron/main.js",
+  "devDependencies": {
+    "electron": "44.7.2",
+    "electron-builder": "26.17.0"
+  },
+  "build": {
+    "appId": "io.github.kenny-wong.ram-health",
+    "productName": "RAM Health",
+    "copyright": "Copyright © 2026 Kenny Wong",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "package.json",
+      "electron/**",
+      "LICENSE"
+    ],
+    "extraResources": [
+      { "from": "ramhealth", "to": "app/ramhealth", "filter": ["**/*.py"] },
+      { "from": "web", "to": "app/web" },
+      { "from": "build/python", "to": "python" }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "RAM Health",
+      "artifactName": "RAM-Health-Setup-${version}.${ext}",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": null
+  }
+}
