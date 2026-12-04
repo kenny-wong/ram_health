@@ -19,7 +19,7 @@ to install.
 - **Memory needed vs RAM:** what all programs together have asked for compared with the physical RAM. On Windows
   that is the commit charge, compared with both the RAM and the commit limit.
 
-Version 1.2.0.
+Version 1.2.1.
 
 ## Run it
 
