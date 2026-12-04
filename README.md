@@ -19,7 +19,7 @@ to install.
 - **Memory needed vs RAM:** what all programs together have asked for compared with the physical RAM. On Windows
   that is the commit charge, compared with both the RAM and the commit limit.
 
-Version 1.1.0.
+Version 1.2.0.
 
 ## Run it
 
@@ -86,6 +86,10 @@ open it the first time with right-click > **Open**. A managed Mac whose security
 signed with a trusted Developer ID will stop it; use `./ram_health.sh install` there instead.
 
 ## What the figures mean
+
+Each figure tile under the RAM bars has a tooltip (hover over it, or tab to it) that explains it in plain
+words with the machine's own numbers: for example what the kernel's paged and non-paged pools are, how the commit
+limit is RAM plus the page file, and why a page file in use is no problem on its own.
 
 ### Windows
 
