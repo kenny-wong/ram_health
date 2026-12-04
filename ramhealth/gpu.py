@@ -372,6 +372,20 @@ def primary(adapters: list[dict]) -> dict | None:
     return adapters[0] if adapters else None
 
 
+def tray(adapters: list[dict]) -> dict | None:
+    """What the desktop app's tray icon shows of the main adapter: its power draw, temperature, load and state."""
+    a = primary(adapters)
+    if not a:
+        return None
+    s = a.get("sensors") or {}
+    parts = [f"{s['power_w']:.0f} W" if s.get("power_w") is not None else
+             f"power {s['power_pct']:.0f}%" if s.get("power_pct") is not None else "",
+             f"{s['temp']:.0f} °C" if s.get("temp") is not None else "", f"load {a['load']:.0f}%"]
+    return {"name": a["name"], "power_w": s.get("power_w"), "power_pct": s.get("power_pct"), "temp": s.get("temp"),
+            "load": a["load"], "level": a.get("level", "ok"),
+            "text": f"GPU {' · '.join(p for p in parts if p)}"}
+
+
 def history_point(adapters: list[dict]) -> dict:
     """What the last hour keeps of the GPU: memory in use and load of the main adapter."""
     a = primary(adapters)

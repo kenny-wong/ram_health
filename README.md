@@ -29,7 +29,7 @@ to install.
 - **Memory needed vs RAM:** what all programs together have asked for compared with the physical RAM. On Windows
   that is the commit charge, compared with both the RAM and the commit limit.
 
-Version 1.6.0.
+Version 1.7.0.
 
 ## Run it
 
@@ -87,6 +87,10 @@ administrator rights. The installer is not code-signed, so Windows SmartScreen m
 Uninstall it from **Settings > Apps**.
 
 Closing the window keeps the app running in the notification area (tray), where it goes on watching the memory.
+The tray icon shows the GPU's power draw in watts, on a square that is purple normally, amber when the GPU's memory
+is nearly full or it runs hot, and red when its memory is full or it is hot enough to slow down. Its tooltip gives
+the paging state and the GPU's watts, temperature and load. On a PC whose GPU doesn't report watts it shows the
+app's icon.
 Windows 11 hides new tray icons behind the **^** next to the clock, so the app shows its icon on the taskbar the
 first time it runs (unless you already chose otherwise in **Settings > Personalisation > Taskbar > Other system
 tray icons**). Starting RAM Health again from the Start menu also brings the window back.
@@ -94,6 +98,7 @@ When paging to disk starts it shows a desktop notification with the largest apps
 comes only after 10 minutes without paging. Clicking it opens the window. The tray icon's menu has:
 
 - **Paging notifications**: on or off.
+- **Show GPU watts in the tray**: the watts icon, or the app's icon when off.
 - **Start with Windows**: starts the app at sign-in, in the tray only.
 - **Send a test notification**: shows what a notification looks like.
 - **Quit RAM Health**: stops the app and its server.
@@ -213,6 +218,7 @@ disk on every request, so a change there needs only a reload, and the page offer
 | `ram_health.cmd`, `ram_health.ps1`, `ram_health.pyw` | the Windows launcher |
 | `ram_health.sh` | the macOS launcher |
 | `electron/main.js`, `package.json` | the Windows desktop app: Electron starts the Python server and shows the page |
+| `electron/tray-icon.js` | draws the tray icon with the GPU's watts (a stroke font made into a PNG, no Electron) |
 | `scripts/bundle_python.py` | builds the installer's own Python runtime from the Python that runs it |
 | `scripts/make-icon.mjs` | draws the app icon from `web/icon.svg` |
 | `packaging/` | the Mac app and DMG |
@@ -220,7 +226,7 @@ disk on every request, so a change there needs only a reload, and the page offer
 ## Tests
 
 ```bash
-python -m unittest
+npm test     # python -m unittest, then node --test for the tray icon
 ```
 
 The tests cover the parts that decide what the page shows: grouping, the verdict, the swap rate, the history,

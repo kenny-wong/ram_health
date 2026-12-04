@@ -209,6 +209,18 @@ class SensorsTest(unittest.TestCase):
                                                 "gpu_power": 29.0, "gpu_power_pct": 6.9})
 
 
+class TrayTest(unittest.TestCase):
+    def test_power_temperature_and_load(self):
+        t = gpu.tray(view(sensors={"00000000_0000fc42": gpu.sensors_from(NVML, KMT)}))
+        self.assertEqual((t["power_w"], t["temp"], t["level"]), (28.97, 49, "ok"))
+        self.assertEqual(t["text"], "GPU 29 W · 49 °C · load 70%")
+
+    def test_power_as_a_share_and_no_gpu(self):
+        t = gpu.tray(view(sensors={"00000000_0000fc42": gpu.sensors_from(None, KMT)}))
+        self.assertEqual((t["power_w"], t["text"]), (None, "GPU power 9% · 49 °C · load 70%"))
+        self.assertIsNone(gpu.tray([]))
+
+
 class IoregTest(unittest.TestCase):
     OUT = """+-o AGXAcceleratorG14X  <class AGXAcceleratorG14X, id 0x1000004b1, registered, matched, active, busy 0 (2 ms), retain 72>
     {

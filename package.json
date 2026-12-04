@@ -1,14 +1,14 @@
 {
   "name": "ram-health",
   "productName": "RAM Health",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "description": "See what is using the memory of a Windows PC or a Mac: where the RAM is, the last hour, and every app with its processes.",
   "author": "Kenny Wong",
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "test": "python -m unittest",
+    "test": "python -m unittest && node --test \"tests/*.test.mjs\"",
     "start": "python -m ramhealth.server",
     "app": "node scripts/make-icon.mjs --if-missing && electron .",
     "dist": "node scripts/make-icon.mjs && python scripts/bundle_python.py && electron-builder --win nsis",
