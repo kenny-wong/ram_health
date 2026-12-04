@@ -78,14 +78,14 @@ def vendor_name(vendor_id: int) -> str:
 
 def adapters_view(adapters: list[dict], proc_mem: list[tuple[str, int]], proc_shared: list[tuple[str, int]],
                   adapter_mem: list[tuple[str, int]], adapter_shared: list[tuple[str, int]],
-                  engines: list[tuple[str, float]], owners: dict[int, tuple[str, str]],
+                  engines: list[tuple[str, float]], owners: dict[int, tuple],
                   sensors: dict[str, dict] | None = None) -> list[dict]:
     """Windows: each adapter with what it holds, how busy it is and the apps using it.
 
     `adapters`: [{key, name, vendor, dedicated_total, shared_total, software}] from DXGI (may be empty).
     `proc_mem` / `proc_shared`: [(instance, bytes)] of GPU Process Memory. `adapter_mem` / `adapter_shared`:
     [(instance, bytes)] of GPU Adapter Memory. `engines`: [(instance, percent)] of GPU Engine.
-    `owners`: pid -> (app name, program name), from the process list. `sensors`: adapter key -> the figures of
+    `owners`: pid -> (app name, program name[, path]), from the process list. `sensors`: adapter key -> the figures of
     `sensors_from()`."""
     known = {a["key"]: a for a in adapters}
     out: dict[str, dict] = {}
@@ -117,8 +117,9 @@ def adapters_view(adapters: list[dict], proc_mem: list[tuple[str, int]], proc_sh
         a = adapter(i["adapter"])
         if a is None:
             return None
-        app, exe = owners.get(i["pid"], (f"Process {i['pid']} (ended)", ""))
-        return a["_procs"].setdefault(i["pid"], {"pid": i["pid"], "name": exe, "app": app, "dedicated": 0,
+        app, exe, *rest = owners.get(i["pid"], (f"Process {i['pid']} (ended)", ""))
+        return a["_procs"].setdefault(i["pid"], {"pid": i["pid"], "name": exe, "path": rest[0] if rest else "",
+                                                 "app": app, "dedicated": 0,
                                                  "shared": 0, "load": 0.0, "_eng": {}})
 
     for rows, field in ((proc_mem, "dedicated"), (proc_shared, "shared")):
@@ -167,7 +168,7 @@ def adapters_view(adapters: list[dict], proc_mem: list[tuple[str, int]], proc_sh
             g["load"] = round(min(100.0, max(g.pop("_eng").values(), default=0.0)), 1)
             if not (g["dedicated"] or g["shared"] or g["load"]):
                 continue
-            g["procs"] = [{k: p[k] for k in ("pid", "name", "dedicated", "shared", "load")}
+            g["procs"] = [{k: p[k] for k in ("pid", "name", "path", "dedicated", "shared", "load")}
                           for p in sorted(g["procs"], key=lambda p: (p["dedicated"], p["load"]), reverse=True)
                           if p["dedicated"] or p["shared"] or p["load"]][:PROCS_PER_APP]
             listed.append(g)

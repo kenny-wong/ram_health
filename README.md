@@ -13,8 +13,9 @@ to install.
 - **What uses it:** every app, with helper processes counted under their app (Chrome's renderers, VS Code's
   helpers, WebView2 windows under the app that opened them). For each app it shows the memory in RAM, the
   memory compressed or moved to disk, and a trend line for the last hour, so a leak stands out. Click an app to
-  see its processes. Sort by any column, or type in the search box to find an app or process by name or pid
-  (press `/` to jump to it).
+  see its processes, each with the program file it was started from (click the path to copy it), so two copies
+  of a program from different folders are easy to tell apart. Sort by any column, or type in the search box to
+  find an app or process by name, path or pid (press `/` to jump to it).
 - **The last hour:** a chart of memory in use, compressed memory, and what programs need against the RAM.
 - **Paging to disk:** whether memory is going to the page file (or swap) now, whether it soon will, and how much
   RAM is left before it does, with a chart of what was written to and read back from disk in the last hour. The
@@ -29,7 +30,7 @@ to install.
 - **Memory needed vs RAM:** what all programs together have asked for compared with the physical RAM. On Windows
   that is the commit charge, compared with both the RAM and the commit limit.
 
-Version 1.7.0.
+Version 1.8.0.
 
 ## Run it
 
@@ -194,7 +195,7 @@ Environment variables. On a Mac, the login item and the app also read them from 
 ## Safety and privacy
 
 - It listens on the loopback address only (127.0.0.1 and ::1) and answers only a `Host` of localhost.
-- It reads memory figures and process names, and changes nothing on the computer. Its two actions (**Measure
+- It reads memory figures, process names and program paths, and changes nothing on the computer. Its two actions (**Measure
   now** on a Mac, **Restart server**) need a header that another web page cannot send.
 - Nothing leaves the computer, and nothing is stored but its log.
 

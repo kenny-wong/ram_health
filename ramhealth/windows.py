@@ -457,7 +457,7 @@ class Collector:
         if not self.gpu_query:
             return []
         self.pdh.PdhCollectQueryData(self.gpu_query)
-        owners = {p["pid"]: (p["app"], p["name"]) for p in procs}
+        owners = {p["pid"]: (p["app"], p["name"], p.get("path", "")) for p in procs}
         return gpu.adapters_view(self.adapters, self._array("gpu_proc_mem"), self._array("gpu_proc_shared"),
                                  self._array("gpu_mem"), self._array("gpu_shared"),
                                  self._array("gpu_engine", double=True), owners, self._sensors())
@@ -571,7 +571,7 @@ class Collector:
             product, description = self._version_strings(path) if path else ("", "")
             mem = max(in_ram, private_bytes)
             procs.append({"pid": pid, "ppid": ppid, "name": exe, "app": friendly_name(exe, product, description),
-                          "mem": mem, "in_ram": in_ram, "out": mem - in_ram})
+                          "path": path, "mem": mem, "in_ram": in_ram, "out": mem - in_ram})
         assign_apps(procs)
         try:
             gpus = self._gpus(procs)

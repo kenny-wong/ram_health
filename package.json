@@ -1,7 +1,7 @@
 {
   "name": "ram-health",
   "productName": "RAM Health",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "private": true,
   "description": "See what is using the memory of a Windows PC or a Mac: where the RAM is, the last hour, and every app with its processes.",
   "author": "Kenny Wong",

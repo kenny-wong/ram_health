@@ -248,6 +248,9 @@ table.apps th.trendcol, table.apps td.trendcol { width: 170px; white-space: nowr
 table.apps tr.proc td { font-size: 12.5px; color: var(--muted); padding-top: 3px; padding-bottom: 3px; background: var(--bg); }
 table.apps tr.proc td.name { font-family: var(--mono); font-size: 12px; padding-left: 26px; }
 table.apps .pid { display: inline-block; min-width: 56px; color: var(--muted); }
+table.apps .ppath { display: block; margin-left: 56px; white-space: normal; overflow-wrap: anywhere; font-size: 11px;
+  line-height: 1.35; color: var(--muted); opacity: .85; cursor: copy; }
+table.apps .ppath:hover { opacity: 1; text-decoration: underline dotted; }
 table.apps tfoot td { border-bottom: 0; }
 table.apps tr.sum td { border-top: 2px solid var(--line); }
 table.apps tr.more td { padding: 8px; }

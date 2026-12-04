@@ -50,7 +50,7 @@ def group_apps(procs: list[dict]) -> list[dict]:
             a["out"] += extra
             a["in_ram"] += a["unmeasured"] - extra
             a["estimated"], a["unmeasured"] = a["unmeasured"], 0
-        a["procs"] = [{"pid": p["pid"], "name": p.get("name") or "", "mem": p["mem"],
+        a["procs"] = [{"pid": p["pid"], "name": p.get("name") or "", "path": p.get("path") or "", "mem": p["mem"],
                        "in_ram": p.get("in_ram"), "out": p.get("out")}
                       for p in sorted(a["procs"], key=lambda p: p["mem"], reverse=True)[:PROCS_PER_APP]]
     return sorted(apps.values(), key=lambda a: a["mem"], reverse=True)
