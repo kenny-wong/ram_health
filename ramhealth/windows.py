@@ -183,6 +183,7 @@ GPU_COUNTERS = {"gpu_proc_mem": r"\GPU Process Memory(*)\Dedicated Usage",
                 "gpu_engine": r"\GPU Engine(*)\Utilization Percentage"}
 DXGI_FACTORY1 = "770aae78-f26f-4dba-a829-253c83d1b387"
 DXGI_SOFTWARE = 2      # DXGI_ADAPTER_FLAG_SOFTWARE: Microsoft Basic Render Driver
+KMT_ADAPTER_PERFDATA = 62   # KMTQAITYPE_ADAPTERPERFDATA: temperature, power and fan, as Task Manager reads them
 
 
 class Collector:
@@ -221,6 +222,8 @@ class Collector:
         else:
             self.gpu_query = None
         self.adapters = self._adapters()
+        self.kmt = self._kmt_open()
+        self.nvml = self._nvml_open()
         self.pdh.PdhCollectQueryData(self.query)   # rates need two collections; the first one starts them
         self.last_collect = time.time()
         self.swapouts = 0          # bytes written to the page file since start-up, summed from the rate
@@ -331,6 +334,7 @@ class Collector:
                         if method(adapter, 10, c.POINTER(DESC1))(adapter, c.byref(d)) == 0:
                             out.append({"key": gpu.luid_key(d.LuidHigh, d.LuidLow), "name": d.Description.strip(),
                                         "vendor": gpu.vendor_name(d.VendorId),
+                                        "pci_id": (d.DeviceId << 16) | d.VendorId, "luid": (d.LuidHigh, d.LuidLow),
                                         "dedicated_total": int(d.DedicatedVideoMemory),
                                         "shared_total": int(d.SharedSystemMemory),
                                         "software": bool(d.Flags & DXGI_SOFTWARE)})
@@ -342,6 +346,113 @@ class Collector:
             return out
         return out
 
+    def _kmt_open(self) -> dict:
+        """adapter key -> (the driver's adapter handle, its perf-data query function), for each real adapter. The
+        handles stay open while the server runs."""
+        c, w = self.c, self.w
+
+        class OPEN(c.Structure):
+            _fields_ = [("LuidLow", w.DWORD), ("LuidHigh", w.LONG), ("hAdapter", c.c_uint)]
+
+        class PERF(c.Structure):
+            _fields_ = [("PhysicalAdapterIndex", c.c_uint32), ("MemoryFrequency", c.c_ulonglong),
+                        ("MaxMemoryFrequency", c.c_ulonglong), ("MaxMemoryFrequencyOC", c.c_ulonglong),
+                        ("MemoryBandwidth", c.c_ulonglong), ("PCIEBandwidth", c.c_ulonglong), ("FanRPM", c.c_ulong),
+                        ("Power", c.c_ulong), ("Temperature", c.c_ulong), ("PowerStateOverride", c.c_ubyte)]
+
+        class QUERY(c.Structure):
+            _fields_ = [("hAdapter", c.c_uint), ("Type", c.c_int), ("pPrivateDriverData", c.c_void_p),
+                        ("PrivateDriverDataSize", c.c_uint)]
+
+        self.KMT_PERF, self.KMT_QUERY = PERF, QUERY
+        out = {}
+        try:
+            gdi = c.WinDLL("gdi32")
+            for a in self.adapters:
+                if a["software"]:
+                    continue
+                o = OPEN(a["luid"][1], a["luid"][0], 0)
+                if gdi.D3DKMTOpenAdapterFromLuid(c.byref(o)) == 0:
+                    out[a["key"]] = (o.hAdapter, gdi.D3DKMTQueryAdapterInfo)
+        except (OSError, AttributeError):
+            pass
+        return out
+
+    def _kmt_read(self, key: str) -> dict | None:
+        handle, query = self.kmt[key]
+        perf = self.KMT_PERF()
+        q = self.KMT_QUERY(handle, KMT_ADAPTER_PERFDATA, self.c.cast(self.c.byref(perf), self.c.c_void_p),
+                           self.c.sizeof(perf))
+        if query(self.c.byref(q)) != 0:
+            return None
+        return {"temp_dc": perf.Temperature, "power_permille": perf.Power, "fan_rpm": perf.FanRPM}
+
+    def _nvml_open(self) -> dict:
+        """adapter key -> NVML device handle, for NVIDIA adapters, matched by PCI device id (in order when two
+        cards are the same model). Empty without NVIDIA's driver."""
+        import os
+        c = self.c
+        nvidia = [a for a in self.adapters if a["vendor"] == "NVIDIA" and not a["software"]]
+        if not nvidia:
+            return {}
+        try:
+            lib = c.WinDLL(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvml.dll"))
+            if lib.nvmlInit_v2() != 0:
+                return {}
+            count = c.c_uint()
+            lib.nvmlDeviceGetCount_v2(c.byref(count))
+
+            class PCI(c.Structure):
+                _fields_ = [("busIdLegacy", c.c_char * 16), ("domain", c.c_uint), ("bus", c.c_uint),
+                            ("device", c.c_uint), ("pciDeviceId", c.c_uint), ("pciSubSystemId", c.c_uint),
+                            ("busId", c.c_char * 32)]
+
+            devices = []
+            for i in range(count.value):
+                h, pci = c.c_void_p(), PCI()
+                if lib.nvmlDeviceGetHandleByIndex_v2(i, c.byref(h)) == 0 and \
+                        lib.nvmlDeviceGetPciInfo_v3(h, c.byref(pci)) == 0:
+                    devices.append((pci.pciDeviceId, h))
+        except (OSError, AttributeError):
+            return {}
+        self.nvml_lib = lib
+        out = {}
+        for a in nvidia:
+            match = next((d for d in devices if d[0] == a["pci_id"]), None)
+            if match:
+                devices.remove(match)
+                out[a["key"]] = match[1]
+        return out
+
+    def _nvml_read(self, key: str) -> dict:
+        lib, h, c = self.nvml_lib, self.nvml[key], self.c
+        v = c.c_uint()
+
+        def get(fn, *args):
+            return v.value if getattr(lib, fn)(h, *args, c.byref(v)) == 0 else None
+
+        # thresholds: 0 shutdown, 1 slowdown; clocks: 0 graphics
+        return {"temp": get("nvmlDeviceGetTemperature", 0), "power_mw": get("nvmlDeviceGetPowerUsage"),
+                "limit_mw": get("nvmlDeviceGetEnforcedPowerLimit"), "fan_pct": get("nvmlDeviceGetFanSpeed"),
+                "slowdown": get("nvmlDeviceGetTemperatureThreshold", 1),
+                "shutdown": get("nvmlDeviceGetTemperatureThreshold", 0),
+                "clock": get("nvmlDeviceGetClockInfo", 0), "clock_max": get("nvmlDeviceGetMaxClockInfo", 0)}
+
+    def _sensors(self) -> dict[str, dict]:
+        out = {}
+        for key in set(self.kmt) | set(self.nvml):
+            nv = kmt = None
+            try:
+                nv = self._nvml_read(key) if key in self.nvml else None
+            except (OSError, AttributeError):
+                pass
+            try:
+                kmt = self._kmt_read(key) if key in self.kmt else None
+            except (OSError, AttributeError):
+                pass
+            out[key] = gpu.sensors_from(nv, kmt)
+        return out
+
     def _gpus(self, procs: list[dict]) -> list[dict]:
         if not self.gpu_query:
             return []
@@ -349,7 +460,7 @@ class Collector:
         owners = {p["pid"]: (p["app"], p["name"]) for p in procs}
         return gpu.adapters_view(self.adapters, self._array("gpu_proc_mem"), self._array("gpu_proc_shared"),
                                  self._array("gpu_mem"), self._array("gpu_shared"),
-                                 self._array("gpu_engine", double=True), owners)
+                                 self._array("gpu_engine", double=True), owners, self._sensors())
 
     def _toolhelp(self) -> dict[int, tuple[int, str]]:
         """pid -> (parent pid, program name)."""

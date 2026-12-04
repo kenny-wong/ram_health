@@ -20,14 +20,16 @@ to install.
   RAM is left before it does, with a chart of what was written to and read back from disk in the last hour. The
   header shows the same as a chip: *No paging*, *Paging soon*, *Reading page file* or *Paging now*. The Windows
   desktop app also shows a desktop notification when paging starts.
-- **GPU memory:** how full the graphics card's own memory (VRAM) is, the shared GPU memory it borrows from the
-  RAM, how busy the GPU is (and each of its engines: 3D, copy, video, compute), a chart of the last hour, and every
-  app using the GPU with its dedicated and shared memory and GPU load. The header shows it as a chip, amber when
-  the card's memory is nearly full and red when it is full and spilling into the RAM.
+- **GPU tab:** how full the graphics card's own memory (VRAM) is, the shared GPU memory it borrows from the
+  RAM, how busy the GPU is (and each of its engines: 3D, copy, video, compute), its temperature, power draw, fan
+  and clock, charts of the last hour (memory and load; temperature and power), and every app using the GPU with
+  its dedicated and shared memory and GPU load. The header shows it as a chip (click it to open the tab), amber
+  when the card's memory is nearly full or the GPU runs hot, red when its memory is full and spilling into the RAM
+  or it is hot enough to slow itself down.
 - **Memory needed vs RAM:** what all programs together have asked for compared with the physical RAM. On Windows
   that is the commit charge, compared with both the RAM and the commit limit.
 
-Version 1.5.0.
+Version 1.6.0.
 
 ## Run it
 
@@ -138,7 +140,7 @@ limit is RAM plus the page file, and why a page file in use is no problem on its
 - **Memory tight / critical** comes from the kernel's own memory pressure level and from what was written to
   swap in the last minute.
 
-### GPU memory
+### GPU
 
 - On Windows the card's name and memory size come from DXGI, and its use from the same performance counters
   Task Manager reads (*GPU Adapter Memory*, *GPU Process Memory*, *GPU Engine*), without administrator rights.
@@ -146,10 +148,17 @@ limit is RAM plus the page file, and why a page file in use is no problem on its
   and which is much slower. An app's figures count memory it shares with another program (a window's picture is
   held by the app and by Desktop Window Manager) in both, so the apps can add up to more than the card holds.
 - **GPU load** is the busiest engine, as in Task Manager: an engine's load is the sum over the apps using it.
+- **Temperature, power and fan** come from the graphics driver through the same interface Task Manager uses
+  (D3DKMT), for any make of card: temperature, power as a share of the card's limit, fan speed in RPM. On NVIDIA
+  cards, NVIDIA's management library (`nvml.dll`, installed with its driver) adds watts and the power limit, the
+  fan's speed in percent, the temperature at which the card slows itself down, and the core clock.
+- **Running hot** from 10 °C under that slow-down temperature (about 90 °C when the driver doesn't say), **too
+  hot** at it.
 - **Nearly full** from 85% of the card's memory, **full** from 95%: past the end, Windows moves GPU data into the
   RAM and games and AI models slow down.
 - On a Mac, Apple GPUs have no memory of their own and work in the RAM, so the panel shows the GPU's load and
-  the RAM its driver uses (from `ioreg`); macOS doesn't report GPU memory per app.
+  the RAM its driver uses (from `ioreg`); macOS doesn't report GPU memory per app, nor the GPU's temperature or
+  power without administrator rights.
 
 ### Paging to disk
 
@@ -197,8 +206,8 @@ disk on every request, so a change there needs only a reload, and the page offer
 |---|---|
 | `ramhealth/server.py` | the HTTP server, the background sampler and the JSON view |
 | `ramhealth/model.py` | grouping into apps, the verdict, the swap rate, the last hour (no system calls) |
-| `ramhealth/gpu.py` | GPU memory, load and the apps using it, from the platform's figures (no system calls) |
-| `ramhealth/windows.py` | Windows figures through ctypes: performance counters, Toolhelp, version info, DXGI |
+| `ramhealth/gpu.py` | GPU memory, load, temperature, power and the apps using it, from the platform's figures (no system calls) |
+| `ramhealth/windows.py` | Windows figures through ctypes: performance counters, Toolhelp, version info, DXGI, D3DKMT, NVML |
 | `ramhealth/mac.py` | macOS figures from `top`, `vm_stat`, `sysctl`, `vmmap` and `ioreg` |
 | `web/` | the page: plain HTML, CSS and JavaScript, no build step |
 | `ram_health.cmd`, `ram_health.ps1`, `ram_health.pyw` | the Windows launcher |

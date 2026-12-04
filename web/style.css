@@ -75,6 +75,15 @@ header {
   background: var(--warn-soft); border: 1px solid var(--warn);
 }
 .version-banner .acts { margin-left: auto; display: flex; gap: 6px; }
+.tabs { display: flex; gap: 2px; padding: 0 20px; margin-top: -4px; }
+.tabs a {
+  padding: 6px 14px 8px; font-size: 13.5px; font-weight: 600; color: var(--muted); text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+.tabs a:hover { color: var(--text); }
+.tabs a.on { color: var(--accent); border-bottom-color: var(--accent); }
+.pill.link-pill { cursor: pointer; }
+.pills { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 
 main { padding: 16px 20px 60px; max-width: 1800px; margin: 0 auto; }
 .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
@@ -203,9 +212,11 @@ button.link { border: 0; background: none; color: var(--accent); cursor: pointer
 .gpu-block { padding: 14px 16px; }
 .gpu-block + .gpu-block { border-top: 1px solid var(--line); }
 .gpu-name { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-.gpu-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 24px; }
-@media (max-width: 1100px) { .gpu-grid { grid-template-columns: minmax(0, 1fr); } }
-.gpu-grid .paging-detail { margin: 0 0 4px; }
+.gpu-detail { margin: 0; max-width: 120ch; }
+.gpu-stats { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); margin-top: 12px; }
+.gpu-charts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; margin: 10px 0 8px; }
+.gpu-charts.one { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 1100px) { .gpu-charts { grid-template-columns: minmax(0, 1fr); } }
 .label-top.first { margin-top: 8px; }
 .gpu-chart { min-height: 200px; }
 .gpu-chart .capline { stroke: var(--bad); stroke-width: 1.5; stroke-dasharray: 5 4; }

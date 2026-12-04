@@ -12,6 +12,10 @@ Windows (windows.py reads the figures):
 - An engine's load is the sum over the processes using it; the GPU's load is its busiest engine, as Task
   Manager counts it.
 
+Temperature, power and fan (Windows): the driver's own figures through D3DKMT, the interface Task Manager uses,
+for any vendor (temperature, power as a share of the card's limit, fan RPM); NVIDIA's NVML, which comes with its
+driver, adds watts, the power limit, the fan's speed, the temperature at which the card slows down, and clocks.
+
 macOS: Apple GPUs have no memory of their own; they use the RAM ("unified memory"). ioreg gives the GPU's model,
 its load and the RAM its driver uses now. Per-app GPU memory isn't available there.
 """
@@ -23,6 +27,9 @@ GiB = 1024 ** 3
 MiB = 1024 ** 2
 NEARLY_FULL = 0.85     # dedicated memory in use from this share: nearly full
 FULL = 0.95            # from this share: full, data starts moving to shared memory in the RAM
+HOT_MARGIN = 10        # degrees under the slow-down temperature: running hot
+SLOWDOWN = 90          # slow-down temperature assumed when the driver doesn't say
+AT_LIMIT = 95          # percent of the power limit: running at the limit
 INTEGRATED = GiB       # less dedicated memory than this: an integrated GPU, which works in shared memory
 APPS = 30              # apps listed per adapter
 PROCS_PER_APP = 20
@@ -71,13 +78,15 @@ def vendor_name(vendor_id: int) -> str:
 
 def adapters_view(adapters: list[dict], proc_mem: list[tuple[str, int]], proc_shared: list[tuple[str, int]],
                   adapter_mem: list[tuple[str, int]], adapter_shared: list[tuple[str, int]],
-                  engines: list[tuple[str, float]], owners: dict[int, tuple[str, str]]) -> list[dict]:
+                  engines: list[tuple[str, float]], owners: dict[int, tuple[str, str]],
+                  sensors: dict[str, dict] | None = None) -> list[dict]:
     """Windows: each adapter with what it holds, how busy it is and the apps using it.
 
     `adapters`: [{key, name, vendor, dedicated_total, shared_total, software}] from DXGI (may be empty).
     `proc_mem` / `proc_shared`: [(instance, bytes)] of GPU Process Memory. `adapter_mem` / `adapter_shared`:
     [(instance, bytes)] of GPU Adapter Memory. `engines`: [(instance, percent)] of GPU Engine.
-    `owners`: pid -> (app name, program name), from the process list."""
+    `owners`: pid -> (app name, program name), from the process list. `sensors`: adapter key -> the figures of
+    `sensors_from()`."""
     known = {a["key"]: a for a in adapters}
     out: dict[str, dict] = {}
 
@@ -171,12 +180,70 @@ def adapters_view(adapters: list[dict], proc_mem: list[tuple[str, int]], proc_sh
         del a["_procs"], a["_eng"]
         a["integrated"] = bool(a["dedicated_total"]) and a["dedicated_total"] < INTEGRATED
         a["unified"] = False
-        a["state"] = state(a)
-        a["tiles"] = tiles(a)
+        finish(a, (sensors or {}).get(a["key"]))
         result.append(a)
     # cards with memory of their own first, the largest first
     result.sort(key=lambda a: (a["dedicated_total"] or 0, a["dedicated"]), reverse=True)
     return [a for a in result if a["dedicated_total"] or a["dedicated"] or a["shared"] or a["load"]]
+
+
+LEVELS = ("ok", "warning", "critical")
+
+
+def finish(a: dict, sensors: dict | None) -> None:
+    """Add the sensors, the memory state, the heat state, the worse of the two, and the tiles."""
+    a["sensors"] = sensors or {}
+    a["state"] = state(a)
+    a["heat"] = heat(a["sensors"])
+    a["level"] = max((x["level"] for x in (a["state"], a["heat"]) if x), key=LEVELS.index)
+    a["tiles"] = tiles(a)
+
+
+def sensors_from(nvml: dict | None, kmt: dict | None) -> dict:
+    """One adapter's temperature, power, fan and clock from NVML's figures (NVIDIA) and the driver's (D3DKMT),
+    NVML's first. Missing figures are None.
+
+    `nvml`: {temp (°C), power_mw, limit_mw, fan_pct, slowdown (°C), shutdown (°C), clock, clock_max (MHz)}.
+    `kmt`: {temp_dc (tenths of a °C), power_permille (of the card's limit), fan_rpm}; 0 means not reported."""
+    nvml, kmt = nvml or {}, kmt or {}
+    pos = lambda v: v if v else None     # noqa: E731  (0 means not reported)
+    temp = nvml.get("temp")
+    if temp is None and kmt.get("temp_dc"):
+        temp = round(kmt["temp_dc"] / 10, 1)
+    power_w = nvml["power_mw"] / 1000 if nvml.get("power_mw") is not None else None
+    limit_w = nvml["limit_mw"] / 1000 if nvml.get("limit_mw") else None
+    if power_w is not None and limit_w:
+        power_pct = 100 * power_w / limit_w
+    else:
+        power_pct = kmt["power_permille"] / 10 if kmt.get("power_permille") else None
+    return {"temp": temp, "slowdown": pos(nvml.get("slowdown")), "shutdown": pos(nvml.get("shutdown")),
+            "power_w": power_w, "power_limit_w": limit_w,
+            "power_pct": round(power_pct, 1) if power_pct is not None else None,
+            "fan_pct": nvml.get("fan_pct"), "fan_rpm": pos(kmt.get("fan_rpm")),
+            "clock": pos(nvml.get("clock")), "clock_max": pos(nvml.get("clock_max"))}
+
+
+def heat(s: dict) -> dict | None:
+    """{level, title, detail} from the temperature against the temperature at which the card slows itself down;
+    None without a temperature."""
+    temp = s.get("temp")
+    if temp is None:
+        return None
+    limit = s.get("slowdown") or SLOWDOWN
+    said = "" if s.get("slowdown") else "about "
+    power = ""
+    if (s.get("power_pct") or 0) >= AT_LIMIT:
+        power = " It is also at its power limit, so it can't run any faster."
+    if temp >= limit:
+        return {"level": "critical", "title": "GPU too hot",
+                "detail": f"The GPU is at {temp:.0f} °C, past the {said}{limit} °C where it slows itself down to cool "
+                          f"off. Check that its fans turn and its air vents are free, and give it a break.{power}"}
+    if temp >= limit - HOT_MARGIN:
+        return {"level": "warning", "title": "GPU running hot",
+                "detail": f"The GPU is at {temp:.0f} °C, close to the {said}{limit} °C where it slows itself down."
+                          f"{power}"}
+    return {"level": "ok", "title": "Temperature normal",
+            "detail": f"The GPU is at {temp:.0f} °C, well under the {said}{limit} °C where it would slow down.{power}"}
 
 
 def state(a: dict) -> dict:
@@ -251,6 +318,52 @@ def tiles(a: dict) -> list[dict]:
                        "the dedicated memory is full, means GPU data didn't fit on the card. This memory counts "
                        "in the RAM figures above, not here."})
     out.append({"key": "gpu-load", "label": "GPU load", "pct": load, "hint": eng_text, "tip": load_tip})
+    return out + sensor_tiles(a.get("sensors") or {})
+
+
+def sensor_tiles(s: dict) -> list[dict]:
+    """Temperature, power, fan and clock tiles, for the figures the card reports."""
+    out = []
+    temp = s.get("temp")
+    if temp is not None:
+        limit = s.get("slowdown")
+        hint = f"slows down at {limit} °C" if limit else "slows down at about 90 °C"
+        shutdown = f" At {s['shutdown']} °C it switches off to protect itself." if s.get("shutdown") else ""
+        out.append({"key": "gpu-temp", "label": "Temperature", "text": f"{temp:.0f} °C", "hint": hint,
+                    "tip": f"The temperature of the GPU chip, {temp:.0f} °C now. Idle cards run at about 30-50 °C and "
+                           f"busy ones at 60-80 °C. Near {limit or 'about 90'} °C the card lowers its clock to cool "
+                           f"down (thermal throttling), so games and AI work run slower.{shutdown} A card that runs "
+                           "hot when idle often has dusty fans or poor air flow in the case."})
+    pw, limit_w, pct = s.get("power_w"), s.get("power_limit_w"), s.get("power_pct")
+    if pw is not None:
+        hint = f"of {limit_w:.0f} W limit ({pct:.0f}%)" if limit_w and pct is not None else ""
+        out.append({"key": "gpu-power", "label": "Power draw", "text": f"{pw:.0f} W", "hint": hint,
+                    "tip": f"Electricity the graphics card uses now, {pw:.0f} W"
+                           + (f", out of the {limit_w:.0f} W its driver allows" if limit_w else "") + ". It rises with "
+                           "load: a few tens of watts at the desktop, most of the limit in games or AI work. At the "
+                           "limit the card lowers its clock to stay under it (power throttling)."})
+    elif pct is not None:
+        out.append({"key": "gpu-power", "label": "Power draw", "pct": pct, "hint": "of the card's power limit",
+                    "tip": f"Electricity the graphics card uses now, as a share of the most it is allowed: {pct:.0f}%. "
+                           "Its driver doesn't give watts. It rises with load; at the limit the card lowers its clock "
+                           "to stay under it (power throttling)."})
+    fan_pct, rpm = s.get("fan_pct"), s.get("fan_rpm")
+    if fan_pct is not None or rpm:
+        text = f"{fan_pct}%" if fan_pct is not None else f"{rpm} RPM"
+        hint = f"{rpm} RPM" if fan_pct is not None and rpm else ("of full speed" if fan_pct is not None else "")
+        out.append({"key": "gpu-fan", "label": "Fan", "text": text, "hint": hint,
+                    "tip": "How fast the card's fans spin"
+                           + (f": {fan_pct}% of full speed" if fan_pct is not None else "")
+                           + (f", {rpm} turns a minute" if rpm else "") + ". Many cards stop their fans when "
+                           "they are cool and idle (0%), and speed them up as the chip warms."})
+    clock, cmax = s.get("clock"), s.get("clock_max")
+    if clock:
+        out.append({"key": "gpu-clock", "label": "Core clock", "text": f"{clock} MHz",
+                    "hint": f"up to {cmax} MHz" if cmax else "",
+                    "tip": f"How fast the GPU chip runs now, {clock} MHz"
+                           + (f", out of up to {cmax} MHz" if cmax else "") + ". It drops far down when idle to save "
+                           "power and rises with load; one that stays low under load is held back by heat or the "
+                           "power limit."})
     return out
 
 
@@ -262,7 +375,15 @@ def primary(adapters: list[dict]) -> dict | None:
 def history_point(adapters: list[dict]) -> dict:
     """What the last hour keeps of the GPU: memory in use and load of the main adapter."""
     a = primary(adapters)
-    return {"vram": a["dedicated"], "gpu_load": a["load"]} if a else {}
+    if not a:
+        return {}
+    s = a.get("sensors") or {}
+    point = {"vram": a["dedicated"], "gpu_load": a["load"]}
+    for key, value in (("gpu_temp", s.get("temp")), ("gpu_power", s.get("power_w")),
+                       ("gpu_power_pct", s.get("power_pct"))):
+        if value is not None:
+            point[key] = round(value, 1)
+    return point
 
 
 # ---------------------------------------------------------------- macOS
@@ -285,7 +406,6 @@ def parse_ioreg(text: str) -> list[dict]:
              "dedicated_total": None, "shared_total": None, "dedicated": used, "shared": 0,
              "load": float(min(100, load)), "engines": engines, "apps": [], "app_count": 0, "in_apps": 0,
              "integrated": False, "unified": True, "cores": int(cores.group(1)) if cores else None}
-        a["state"] = state(a)
-        a["tiles"] = tiles(a)
+        finish(a, None)
         out.append(a)
     return out

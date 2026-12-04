@@ -152,6 +152,63 @@ class TilesTest(unittest.TestCase):
         self.assertIn("Compute 0 70%", tips["gpu-load"]["tip"])
 
 
+NVML = {"temp": 49, "power_mw": 28970, "limit_mw": 420000, "fan_pct": 30, "slowdown": 95, "shutdown": 98,
+        "clock": 210, "clock_max": 2130}
+KMT = {"temp_dc": 486, "power_permille": 90, "fan_rpm": 1017}
+
+
+class SensorsTest(unittest.TestCase):
+    def test_nvml_first_with_the_drivers_fan_rpm(self):
+        s = gpu.sensors_from(NVML, KMT)
+        self.assertEqual((s["temp"], s["power_w"], s["power_limit_w"], s["power_pct"]), (49, 28.97, 420.0, 6.9))
+        self.assertEqual((s["fan_pct"], s["fan_rpm"], s["slowdown"], s["clock"]), (30, 1017, 95, 210))
+
+    def test_driver_only_gives_power_as_a_share(self):
+        s = gpu.sensors_from(None, KMT)
+        self.assertEqual((s["temp"], s["power_w"], s["power_pct"], s["slowdown"]), (48.6, None, 9.0, None))
+
+    def test_zero_means_not_reported(self):
+        s = gpu.sensors_from(None, {"temp_dc": 0, "power_permille": 0, "fan_rpm": 0})
+        self.assertEqual((s["temp"], s["power_pct"], s["fan_rpm"]), (None, None, None))
+        self.assertEqual(gpu.sensor_tiles(s), [])
+        self.assertIsNone(gpu.heat(s))
+
+    def test_heat_levels(self):
+        def level(temp, slowdown=95):
+            return gpu.heat({"temp": temp, "slowdown": slowdown})["level"]
+        self.assertEqual([level(60), level(86), level(95)], ["ok", "warning", "critical"])
+        self.assertEqual(gpu.heat({"temp": 82})["level"], "warning")   # no slowdown given: about 90 °C
+        self.assertIn("about 90 °C", gpu.heat({"temp": 82})["detail"])
+
+    def test_power_limit_is_named(self):
+        h = gpu.heat({"temp": 70, "slowdown": 95, "power_pct": 99})
+        self.assertIn("at its power limit", h["detail"])
+
+    def test_adapter_level_is_the_worse_of_memory_and_heat(self):
+        hot = gpu.sensors_from({**NVML, "temp": 96}, None)
+        a = view(sensors={"00000000_0000fc42": hot})[0]
+        self.assertEqual((a["state"]["level"], a["heat"]["level"], a["level"]), ("ok", "critical", "critical"))
+
+    def test_sensor_tiles_with_this_cards_figures(self):
+        a = view(sensors={"00000000_0000fc42": gpu.sensors_from(NVML, KMT)})[0]
+        t = {x["key"]: x for x in a["tiles"]}
+        self.assertEqual(list(t)[3:], ["gpu-temp", "gpu-power", "gpu-fan", "gpu-clock"])
+        self.assertEqual((t["gpu-temp"]["text"], t["gpu-temp"]["hint"]), ("49 °C", "slows down at 95 °C"))
+        self.assertEqual((t["gpu-power"]["text"], t["gpu-power"]["hint"]), ("29 W", "of 420 W limit (7%)"))
+        self.assertEqual((t["gpu-fan"]["text"], t["gpu-fan"]["hint"]), ("30%", "1017 RPM"))
+        self.assertIn("At 98 °C it switches off", t["gpu-temp"]["tip"])
+        self.assertTrue(all(x["tip"] for x in a["tiles"]))
+
+    def test_power_as_a_share_without_watts(self):
+        t = {x["key"]: x for x in gpu.sensor_tiles(gpu.sensors_from(None, KMT))}
+        self.assertEqual((t["gpu-power"]["pct"], t["gpu-fan"]["text"]), (9.0, "1017 RPM"))
+
+    def test_history_point_keeps_temperature_and_power(self):
+        a = view(sensors={"00000000_0000fc42": gpu.sensors_from(NVML, KMT)})
+        self.assertEqual(gpu.history_point(a), {"vram": 8 * GiB, "gpu_load": 70.0, "gpu_temp": 49,
+                                                "gpu_power": 29.0, "gpu_power_pct": 6.9})
+
+
 class IoregTest(unittest.TestCase):
     OUT = """+-o AGXAcceleratorG14X  <class AGXAcceleratorG14X, id 0x1000004b1, registered, matched, active, busy 0 (2 ms), retain 72>
     {
