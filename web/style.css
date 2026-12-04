@@ -179,6 +179,26 @@ button.link { border: 0; background: none; color: var(--accent); cursor: pointer
 .chart .ramline { stroke: var(--bad); stroke-width: 1.5; stroke-dasharray: 5 4; }
 .chart .cross { stroke: var(--text); stroke-width: 1; opacity: .5; }
 
+/* ---------- paging */
+.paging { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 24px; }
+@media (max-width: 1100px) { .paging { grid-template-columns: minmax(0, 1fr); } }
+.paging-head { font-size: 17px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+.paging-head .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); flex: none; }
+.paging-head.soon .dot, .paging-head.reading .dot { background: var(--warn); }
+.paging-head.now .dot { background: var(--bad); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+.paging-detail { margin: 6px 0 0; max-width: 70ch; }
+.paging .stats { margin-top: 14px; }
+.paging-chart { min-height: 130px; }
+.paging-chart svg { display: block; width: 100%; height: auto; }
+.paging-chart .grid { stroke: var(--line); stroke-width: 1; }
+.paging-chart .axis { fill: var(--muted); font-size: 11px; }
+.paging-chart .zero { stroke: var(--muted); stroke-width: 1; opacity: .6; }
+.paging-chart .out { fill: #d0648a; }
+.paging-chart .in { fill: #3aa0a0; }
+.paging-chart .in.loose { fill: #3aa0a0; opacity: .45; }
+#paging-summary { margin-top: 8px; }
+
 /* ---------- apps table */
 .tablewrap { overflow-x: auto; }
 table.apps { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }

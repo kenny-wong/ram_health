@@ -64,6 +64,7 @@ def parse_vm_stat(out: str) -> dict:
         "file_cache": pages("File-backed pages"),                     # copies of files, dropped when needed
         "free": pages("Pages free") + pages("Pages speculative"),
         "swapouts": pages("Swapouts"),                                # written to swap since boot, a counter
+        "swapins": pages("Swapins"),                                  # read back from swap since boot
     }
 
 
@@ -125,6 +126,7 @@ class Collector:
     sort = SORT
     sample_every = SAMPLE_EVERY
     measures_split = True
+    exact_reads = True       # vm_stat Swapins counts swap only
 
     def __init__(self):
         self.os = os_name()
@@ -158,6 +160,7 @@ class Collector:
                        "compressor_ram": vm["compressor_ram"], "file_cache": vm["file_cache"], "free": vm["free"]},
             "swap": {"used": swap_used, "total": swap_total},
             "swapouts": vm["swapouts"],
+            "swapins": vm["swapins"],
             "pressure": pressure_level(_sysctl("kern.memorystatus_vm_pressure_level")),
             "stats": [
                 {"key": "wired", "label": "Wired (kernel)", "bytes": phys["wired"] or vm["wired"]},

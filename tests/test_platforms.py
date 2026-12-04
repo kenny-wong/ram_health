@@ -44,6 +44,7 @@ Pages wired down:                        20000.
 Pages occupied by compressor:            30000.
 Pages stored in compressor:              90000.
 File-backed pages:                       40000.
+Swapins:                                  3000.
 Swapouts:                                 7000.
 """
         vm = mac.parse_vm_stat(out)
@@ -52,6 +53,7 @@ Swapouts:                                 7000.
         self.assertEqual(vm["anonymous"], 100000 * page)
         self.assertEqual(vm["compressed_original"], 90000 * page)
         self.assertEqual(vm["swapouts"], 7000 * page)
+        self.assertEqual(vm["swapins"], 3000 * page)
 
     def test_segments_add_up_to_the_ram(self):
         vm = {"anonymous": 10 * GiB, "compressor_ram": 2 * GiB, "wired": 3 * GiB, "file_cache": 6 * GiB,

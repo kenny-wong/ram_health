@@ -272,6 +272,100 @@ function chartLeave() {
   $("#chart-read").textContent = "";
 }
 
+// ------------------------------------------------------------------ paging: now, soon, the last hour
+const PAGING_PILL = { now: "critical", reading: "warning", soon: "warning", calm: "ok" };
+function pagingWords(st) {
+  const win = st.platform === "windows";
+  return {
+    win, swap: win ? "the page file" : "swap", Paging: win ? "Paging" : "Swapping",
+    short: { now: win ? "Paging now" : "Swapping now", reading: win ? "Reading page file" : "Reading swap",
+             soon: win ? "Paging soon" : "Swapping soon", calm: win ? "No paging" : "No swapping" },
+  };
+}
+function renderPaging(st) {
+  const p = st.paging;
+  const panel = $("#paging-panel");
+  const chip = $("#paging-pill");
+  if (!p) { panel.classList.add("hidden"); chip.classList.add("hidden"); return; }
+  const w = pagingWords(st);
+  chip.className = `pill ${PAGING_PILL[p.state]}`;
+  chip.textContent = w.short[p.state];
+  chip.title = `${p.title}. ${p.detail}`;
+  $("#paging-title").textContent = `${w.Paging} to disk`;
+  const pill = $("#paging-state");
+  pill.className = `pill ${PAGING_PILL[p.state]}`;
+  pill.textContent = w.short[p.state];
+  const head = $("#paging-head");
+  head.className = `paging-head ${p.state}`;
+  setHtml("#paging-head", `<span class="dot"></span>${esc(p.title)}`);
+  $("#paging-detail").textContent = p.detail;
+
+  const tiles = [
+    { key: "pg-out", label: `Written to ${w.swap}`, bytes: p.written, hint: "in the last minute",
+      tip: `Memory ${w.win ? "Windows" : "macOS"} moved out of RAM onto the disk in the last minute to make room. It happens when the RAM is full; above ${fmt(64 * MB)} a minute counts as ${w.win ? "paging" : "swapping"} now. The apps whose memory went out are slow the next time they touch it.` },
+    { key: "pg-in", label: "Read back from disk", bytes: p.read, hint: "in the last minute",
+      tip: p.exact_reads
+        ? `Memory read back from swap in the last minute, because an app touched memory that had been swapped out. Each read waits on the disk, so a lot of it means apps are slow.`
+        : `Memory read from disk in the last minute: from the page file, and also programs and files being loaded (Windows counts both in one figure). So it counts as paging only while RAM is short; when RAM is plentiful it is mostly apps starting and files being opened.` },
+  ];
+  if (w.win) {
+    const eta = p.eta != null && p.eta > 0 ? `falling: paging in about ${Math.max(1, Math.round(p.eta / 60))} min` : `while over ${fmt(p.at)} is available`;
+    tiles.push({ key: "pg-room", label: "Room before paging", bytes: p.headroom, hint: p.headroom ? eta : "RAM is short now",
+      tip: `Available RAM (${fmt(p.available)}) above the point where Windows starts writing memory to the page file, about a tenth of the RAM (${fmt(p.at)}). When available RAM keeps falling, the panel says how many minutes are left at its pace over the last five minutes.` });
+  } else {
+    tiles.push({ key: "pg-swap", label: "Swap used", bytes: st.swap.used, hint: `of ${fmt(st.swap.total)}`,
+      tip: "Memory sitting in swap now, mostly from earlier. It is no problem on its own: it stays there until the app needs it again." });
+  }
+  setHtml("#paging-stats", tiles.map((t) => `<div class="stat" tabindex="0" data-tip="${esc(t.tip)}" data-key="${esc(t.key)}">
+    <div class="v">${fmt(t.bytes)}</div><div class="k">${esc(t.label)}<span class="i" aria-hidden="true">i</span></div>
+    <div class="h">${esc(t.hint)}</div></div>`).join(""));
+
+  const readLabel = p.exact_reads ? "Read back from swap" : "Read from disk (page file, programs and files)";
+  setHtml("#paging-legend", `<div class="legend"><span class="item"><span class="sw" style="background:#d0648a"></span>Written to ${w.swap}</span>
+    <span class="item"><span class="sw" style="background:#3aa0a0"></span>${esc(readLabel)}</span></div>`);
+  renderPagingChart(st, w);
+  const s = p.summary, bars = p.bars;
+  const mins = bars.length ? Math.max(1, Math.round((bars[bars.length - 1].t - bars[0].t + st.history_every) / 60)) : 0;
+  const lastMins = mins === 1 ? "the last minute" : `the last ${mins} minutes`;
+  const at = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  let sum = !bars.length ? "Collecting… the paging history fills in over the next minutes." :
+    s.minutes ? `${w.Paging} out in <b>${s.minutes}</b> ${s.minutes === 1 ? "minute" : "minutes"} of ${lastMins}, last at <b>${at(s.last)}</b>; ${fmt(s.out)} written in all.` :
+    `No ${w.win ? "paging" : "swapping"} out in ${lastMins}.`;
+  if (bars.length && s.in) sum += ` ${fmt(s.in)} ${p.exact_reads ? "read back from swap" : "read from disk, programs and files included"}.`;
+  setHtml("#paging-summary", sum);
+}
+function renderPagingChart(st, w) {
+  const bars = st.paging.bars;
+  const el = $("#paging-chart");
+  if (bars.length < 2) { setHtml("#paging-chart", `<div class="empty">Collecting…</div>`); return; }
+  const W = Math.max(300, el.clientWidth), H = 130, L = 52, R = 8, T = 6, B = 18;
+  const t0 = bars[0].t - st.history_every, t1 = bars[bars.length - 1].t, span = Math.max(60, t1 - t0);
+  const every = st.history_every || 10;
+  const peak = Math.max(...bars.map((b) => Math.max(b.out, b.in)), 16 * MB);   // a quiet hour stays flat
+  const mid = T + (H - T - B) / 2, half = (H - T - B) / 2;
+  const x = (t) => L + ((t - t0) / span) * (W - L - R);
+  const bw = Math.max(1, ((W - L - R) * every) / span - 0.5);
+  const h = (v) => (v / peak) * half;
+  const rate = (v) => `${fmt(v / every)}/s`;
+  const time = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const loose = !st.paging.exact_reads;
+  const rects = bars.map((b) => {
+    const xs = (x(b.t) - bw).toFixed(1);
+    const tip = `<title>${time(b.t)}: ${fmt(b.out)} written, ${fmt(b.in)} read (${rate(b.out)} out, ${rate(b.in)} in)</title>`;
+    return (b.out > 0 ? `<rect class="out" x="${xs}" y="${(mid - h(b.out)).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, h(b.out)).toFixed(1)}">${tip}</rect>` : "") +
+      (b.in > 0 ? `<rect class="in${loose ? " loose" : ""}" x="${xs}" y="${mid.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, h(b.in)).toFixed(1)}">${tip}</rect>` : "");
+  }).join("");
+  const mins = Math.round(span / 60);
+  const svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+    <line x1="${L}" x2="${W - R}" y1="${T}" y2="${T}" class="grid"/><line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="grid"/>
+    <text x="${L - 6}" y="${T + 9}" class="axis" text-anchor="end">${rate(peak)}</text>
+    <text x="${L - 6}" y="${mid + 4}" class="axis" text-anchor="end">0</text>
+    <text x="${L - 6}" y="${H - B - 2}" class="axis" text-anchor="end">${rate(peak)}</text>
+    <text x="${L}" y="${H - 4}" class="axis">${mins} min ago</text><text x="${W - R}" y="${H - 4}" class="axis" text-anchor="end">now</text>
+    ${rects}<line x1="${L}" x2="${W - R}" y1="${mid}" y2="${mid}" class="zero"/></svg>`;
+  setHtml("#paging-chart", svg);
+}
+
 // ------------------------------------------------------------------ memory needed
 function renderDemand(st) {
   const d = st.demand;
@@ -412,6 +506,7 @@ function render() {
   renderAdvice(st, ranked);
   renderRam(st, ranked);
   renderChart(st);
+  renderPaging(st);
   renderDemand(st);
   renderApps(st, ranked);
   const err = $("#error");
@@ -465,7 +560,7 @@ document.addEventListener("keydown", (e) => {
 });
 $("#chart").addEventListener("mousemove", chartHover);
 $("#chart").addEventListener("mouseleave", chartLeave);
-window.addEventListener("resize", () => S.state && S.state.ready && renderChart(S.state));
+window.addEventListener("resize", () => { if (S.state && S.state.ready) { renderChart(S.state); if (S.state.paging) renderPagingChart(S.state); } });
 
 (function init() {
   const show = load(KEYS.show);

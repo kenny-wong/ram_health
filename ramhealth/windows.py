@@ -167,7 +167,8 @@ MEMORY_COUNTERS = {
     "driver": r"\Memory\System Driver Resident Bytes",
     "code": r"\Memory\System Code Resident Bytes",
 }
-RATE_COUNTERS = {"pages_out": r"\Memory\Pages Output/sec", "pagefile_pct": r"\Paging File(_Total)\% Usage"}
+RATE_COUNTERS = {"pages_out": r"\Memory\Pages Output/sec", "pages_in": r"\Memory\Pages Input/sec",
+                 "pagefile_pct": r"\Paging File(_Total)\% Usage"}
 PROCESS_COUNTERS = {"pid": r"\Process(*)\ID Process", "ws": r"\Process(*)\Working Set - Private",
                     "private": r"\Process(*)\Private Bytes"}
 
@@ -178,6 +179,7 @@ class Collector:
     sort = SORT
     sample_every = SAMPLE_EVERY
     measures_split = False
+    exact_reads = False      # Pages Input/sec also counts programs and files loaded from disk
 
     def __init__(self):
         import ctypes
@@ -200,6 +202,7 @@ class Collector:
         self.pdh.PdhCollectQueryData(self.query)   # rates need two collections; the first one starts them
         self.last_collect = time.time()
         self.swapouts = 0          # bytes written to the page file since start-up, summed from the rate
+        self.swapins = 0           # bytes read back from disk (page file and mapped files) since start-up
         self.paths: dict[tuple[int, str], str] = {}
         self.names: dict[str, tuple[str, str]] = {}
         self.ram = self._status().ullTotalPhys
@@ -345,7 +348,9 @@ class Collector:
         self.pdh.PdhCollectQueryData(self.query)
         now = time.time()
         pages_out = self._value("pages_out", double=True)
+        pages_in = self._value("pages_in", double=True)
         self.swapouts += int(max(0.0, pages_out) * PAGE * (now - self.last_collect))
+        self.swapins += int(max(0.0, pages_in) * PAGE * (now - self.last_collect))
         self.last_collect = now
         cnt = {k: int(self._value(k)) for k in MEMORY_COUNTERS}
         cnt["standby"] = cnt["standby_normal"] + cnt["standby_reserve"] + cnt["standby_core"]
@@ -393,6 +398,7 @@ class Collector:
                        "pagefile_used": pagefile_used},
             "swap": {"used": pagefile_used, "total": pagefile_total},
             "swapouts": self.swapouts,
+            "swapins": self.swapins,
             "pressure": pressure_level(available, ram, commit, limit),
             "stats": [
                 {"key": "commit", "label": "Committed", "bytes": commit,
