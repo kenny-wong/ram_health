@@ -90,6 +90,12 @@ class AdaptersTest(unittest.TestCase):
         self.assertEqual([p["pid"] for p in chrome["procs"]], [10, 11])
         self.assertEqual(apps[0]["load"], 70.0)
 
+    def test_process_path_comes_from_the_owner(self):
+        owners = {**OWNERS, 30: ("Python", "python.exe", r"C:\Python\python.exe")}
+        apps = view(owners=owners)[0]["apps"]
+        self.assertEqual(apps[0]["procs"][0]["path"], r"C:\Python\python.exe")
+        self.assertEqual(apps[2]["procs"][0]["path"], "")    # owners without a path still work
+
     def test_apps_may_add_up_past_the_card(self):
         a = view(adapter_mem=[(CARD, 4 * GiB)])[0]
         self.assertEqual(a["in_apps"], 8 * GiB + 500 * MiB)

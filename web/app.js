@@ -156,8 +156,17 @@ const colorOf = (name) => S.appColor.get(name) || GREY;
 function matches(app, q) {
   if (!q) return { hit: true, viaProc: false };
   if (app.name.toLowerCase().includes(q)) return { hit: true, viaProc: false };
-  const viaProc = app.procs.some((p) => p.name.toLowerCase().includes(q) || String(p.pid) === q);
+  const viaProc = app.procs.some((p) => p.name.toLowerCase().includes(q) || (p.path || "").toLowerCase().includes(q)
+    || String(p.pid) === q);
   return { hit: viaProc, viaProc };
+}
+
+// The program file a process was started from, under its name; click copies it. Breaks are allowed after each
+// folder separator (not inside a search <mark> tag) so a long path wraps between folders. No path: a service or
+// protected process, which this user cannot open.
+function procPath(p, mark = esc) {
+  if (!p.path) return "";
+  return `<span class="ppath" data-copy="${esc(p.path)}" title="Click to copy">${mark(p.path).replace(/([\\/])(?![^<]*>)/g, "$1<wbr>")}</span>`;
 }
 
 // ------------------------------------------------------------------ the RAM panel
@@ -429,7 +438,7 @@ function gpuTable(a, i) {
       <td class="splitcol"><div class="bar thin" style="width:${Math.max(2, (100 * g.dedicated) / max)}%"><span style="width:100%;background:${color(j)}"></span></div></td></tr>`;
     if (!open) return main;
     return main + g.procs.map((p) => `<tr class="proc"><td></td>
-      <td class="name"><span class="pid">${p.pid}</span>${esc(p.name)}</td><td></td>
+      <td class="name"><span class="pid">${p.pid}</span>${esc(p.name)}${procPath(p)}</td><td></td>
       <td class="right nowrap">${fmt(p.dedicated)}</td><td class="right nowrap">${fmt(p.shared)}</td>
       <td class="right nowrap">${pctText(p.load)}</td><td></td></tr>`).join("");
   }).join("");
@@ -668,7 +677,7 @@ function renderApps(st, ranked) {
     if (!open) return main;
     const procs = [...a.procs].sort((x, y) => (sort.key === "name" ? 0 : ((y[sort.key] ?? y.mem) - (x[sort.key] ?? x.mem))));
     const sub = procs.map((p) => `<tr class="proc"><td></td>
-      <td class="name"><span class="pid">${p.pid}</span>${hl(p.name)}</td><td></td>
+      <td class="name"><span class="pid">${p.pid}</span>${hl(p.name)}${procPath(p, hl)}</td><td></td>
       <td class="right nowrap">${p.in_ram == null ? `<span class="muted">–</span>` : fmt(p.in_ram)}</td>
       <td class="right nowrap">${p.out == null ? `<span class="muted">–</span>` : fmt(p.out)}</td>
       <td class="right nowrap">${fmt(p.mem)}</td><td colspan="2"></td></tr>`).join("");
@@ -735,6 +744,11 @@ async function poll() {
 }
 
 document.addEventListener("click", (e) => {
+  const c = e.target.closest("[data-copy]");
+  if (c) {
+    navigator.clipboard?.writeText(c.dataset.copy).then(() => toast("Path copied"), () => toast("Could not copy the path"));
+    return;
+  }
   const t = e.target.closest("button, th[data-sort], tr.app");
   if (!t) return;
   const d = t.dataset;

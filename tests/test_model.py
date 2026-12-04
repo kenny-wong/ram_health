@@ -36,6 +36,12 @@ class GroupAppsTest(unittest.TestCase):
         self.assertEqual(len(a["procs"]), model.PROCS_PER_APP)
         self.assertEqual(a["procs"][0]["mem"], 99)
 
+    def test_keeps_each_process_path(self):
+        p = proc(1, "Ollama", 10, name="ollama.exe")
+        p["path"] = r"C:\Programs\Ollama\ollama.exe"
+        a = model.group_apps([p, proc(2, "Ollama", 5)])[0]
+        self.assertEqual([q["path"] for q in a["procs"]], [p["path"], ""])
+
     def test_sum_apps(self):
         apps = model.group_apps([proc(1, "A", 10, 6, 4), proc(2, "B", 5)])
         t = model.sum_apps("All", apps)

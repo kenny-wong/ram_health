@@ -143,6 +143,7 @@ class Collector:
         for p in procs:
             path, cmdline = cmds.get(p["pid"], ("", ""))
             p["name"] = path.rsplit("/", 1)[-1] or str(p["pid"])
+            p["path"] = path if path.startswith("/") else ""
             p["app"] = app_name(path, cmdline)
             p["in_ram"] = p["out"] = None   # filled from vmmap by the server
         ram = self.ram
