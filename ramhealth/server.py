@@ -277,11 +277,13 @@ def main() -> None:
     httpd = bind(port)
     httpd.daemon_threads = True
     httpd6 = bind_ipv6(port)
+    # The sampler comes before any listener answers: setting up the Windows counters takes seconds, and a request
+    # in that time found no sampler and failed. Connections made meanwhile wait in the sockets' queues.
+    SAMPLER = Sampler(make_collector())
+    SAMPLER.start()
     if httpd6:
         httpd6.daemon_threads = True
         threading.Thread(target=httpd6.serve_forever, daemon=True, name="http-ipv6").start()
-    SAMPLER = Sampler(make_collector())
-    SAMPLER.start()
     v = version.RUNNING
     print(f"{NAME} {v['version']} (build {v['build']}) on http://localhost:{port}  (Ctrl+C to stop)", flush=True)
     try:
