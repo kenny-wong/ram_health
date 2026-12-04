@@ -26,6 +26,7 @@ const S = {
   appColor: new Map(), // app name -> colour, by rank in the largest-apps bar
   gpuOpen: new Set(),  // "<adapter>:<app>" whose GPU processes are listed
   gpuAll: new Set(),   // adapters whose whole app list is shown
+  tab: "memory",       // "memory" | "gpu", from the address
 };
 
 // ------------------------------------------------------------------ helpers
@@ -369,17 +370,17 @@ function renderPagingChart(st, w) {
   setHtml("#paging-chart", svg);
 }
 
-// ------------------------------------------------------------------ GPU memory
-// One block per graphics adapter: what its memory holds (the largest apps, scaled into what is in use, since
-// memory two processes share counts in both), the shared memory it borrows from the RAM, its load, the last hour
-// (main adapter only) and the apps using it.
+// ------------------------------------------------------------------ the GPU tab
+// One block per graphics adapter: its figures (memory, load, temperature, power, fan, clock), the last hour (main
+// adapter only), what its memory holds (the largest apps, scaled into what is in use, since memory two processes
+// share counts in both) and the apps using it.
 const GPU_COLORS = ["#2a9d8f", "#4f8fd6", "#e07b39", "#b05cc9", "#b08a1a", "#d65c7a"];
-const GPU_LEVEL = { ok: "ok", warning: "warning", critical: "critical" };
 const GPU_ROWS = 10;
+const TEMP_COLOR = "#d0648a", POWER_COLOR = "#c98a2e", LOAD_COLOR = "#e07b39";
 const pctText = (v) => `${Math.round(v || 0)}%`;
 function gpuTiles(a, i) {
-  return `<div class="stats">${a.tiles.map((t) => `<div class="stat" tabindex="0" data-tip="${esc(t.tip)}" data-key="g${i}:${esc(t.key)}">
-    <div class="v">${t.pct != null ? pctText(t.pct) : fmt(t.bytes)}</div><div class="k">${esc(t.label)}<span class="i" aria-hidden="true">i</span></div>
+  return `<div class="stats gpu-stats">${a.tiles.map((t) => `<div class="stat" tabindex="0" data-tip="${esc(t.tip)}" data-key="g${i}:${esc(t.key)}">
+    <div class="v">${t.text != null ? esc(t.text) : t.pct != null ? pctText(t.pct) : fmt(t.bytes)}</div><div class="k">${esc(t.label)}<span class="i" aria-hidden="true">i</span></div>
     ${t.hint ? `<div class="h">${esc(t.hint)}</div>` : ""}</div>`).join("")}</div>`;
 }
 function gpuBars(a, st) {
@@ -400,7 +401,7 @@ function gpuBars(a, st) {
   if (sum > used && sum > 0) segs.forEach((s) => (s.bytes = (s.bytes * used) / sum));
   else if (used > sum) segs.push({ bytes: used - sum, real: used - sum, color: "#c3cad5", label: "Driver and Windows", short: "Driver" });
   const free = { bytes: Math.max(0, total - used), color: null, label: "Free" };
-  let html = `<div class="small muted label-top first">${integrated ? `Shared GPU memory (in the RAM): ${fmt(used)} of ${fmt(total)}` : `On the card: ${fmt(used)} of ${fmt(total)} in use`}</div>
+  let html = `<div class="small muted label-top first">${integrated ? `Shared GPU memory (in the RAM): ${fmt(used)} of ${fmt(total)}` : `What the card's memory holds: ${fmt(used)} of ${fmt(total)} in use`}</div>
     ${bar([...segs, free], total, true)}${legend(segs)}`;
   if (!integrated && a.shared_total) {
     const sh = [{ bytes: a.shared, color: "#7fb8b0", label: "Shared GPU memory in use" }, { bytes: Math.max(0, a.shared_total - a.shared), color: null, label: "" }];
@@ -409,7 +410,7 @@ function gpuBars(a, st) {
   return html;
 }
 function gpuTable(a, i) {
-  if (a.unified) return `<p class="muted small gpu-note">macOS doesn't report GPU memory per app. Apple GPUs work in the RAM, so the apps' GPU memory is counted in their memory in the table below.</p>`;
+  if (a.unified) return `<p class="muted small gpu-note">macOS doesn't report GPU memory per app, nor the GPU's temperature or power without administrator rights. Apple GPUs work in the RAM, so the apps' GPU memory is counted in their memory on the Memory tab.</p>`;
   if (!a.apps.length) return `<p class="muted small gpu-note">No app is using this GPU.</p>`;
   const all = S.gpuAll.has(i);
   const rows = all ? a.apps : a.apps.slice(0, GPU_ROWS);
@@ -439,80 +440,138 @@ function gpuTable(a, i) {
     <tbody>${body}</tbody><tfoot>${more}</tfoot></table></div>
     <p class="muted small gpu-note"><b>Dedicated</b> is the app's memory on the graphics card and <b>Shared</b> what it keeps in the RAM for the GPU (Task Manager's GPU memory columns). Memory two programs share, such as a window's picture that Desktop Window Manager shows, counts in both, so the apps can add up to more than the card holds. <b>GPU load</b> is the app's busiest GPU engine.</p>`;
 }
+// The two charts of the main adapter: memory with load, and temperature with power.
+function gpuCharts(a) {
+  const s = a.sensors || {};
+  const legendItem = (color, label, dash) => `<span class="item"><span class="sw${dash ? " dash" : ""}" style="${dash ? "" : `background:${color}`}"></span>${label}</span>`;
+  const mem = `<div class="gpu-chartbox"><div class="small muted label-top first">Memory and load, the last hour <span id="gpu-read-mem" class="gpu-read"></span></div>
+    <div id="gpu-chart-mem" class="paging-chart gpu-chart" data-chart="mem"></div>
+    <div class="legend">${legendItem(GPU_COLORS[0], a.unified ? "GPU memory in use" : "Dedicated in use")}${legendItem(LOAD_COLOR, "GPU load (right axis)")}
+    ${a.dedicated_total && !a.integrated ? legendItem(null, `On the card ${fmt(a.dedicated_total)}`, true) : ""}</div></div>`;
+  if (s.temp == null && s.power_w == null && s.power_pct == null) return `<div class="gpu-charts one">${mem}</div>`;
+  const heat = `<div class="gpu-chartbox"><div class="small muted label-top first">Temperature and power, the last hour <span id="gpu-read-heat" class="gpu-read"></span></div>
+    <div id="gpu-chart-heat" class="paging-chart gpu-chart" data-chart="heat"></div>
+    <div class="legend">${s.temp != null ? legendItem(TEMP_COLOR, "Temperature") : ""}${s.power_w != null || s.power_pct != null ? legendItem(POWER_COLOR, `Power draw (right axis${s.power_w != null ? "" : ", % of the limit"})`) : ""}
+    ${s.temp != null ? legendItem(null, `Slows down at ${s.slowdown || "about 90"} °C`, true) : ""}</div></div>`;
+  return `<div class="gpu-charts">${mem}${heat}</div>`;
+}
 function renderGpu(st) {
   const gpus = st.gpus || [];
-  const panel = $("#gpu-panel"), chip = $("#gpu-pill");
-  if (!gpus.length) { panel.classList.add("hidden"); chip.classList.add("hidden"); return; }
-  panel.classList.remove("hidden");
-  const main = gpus[0];
-  chip.className = `pill ${GPU_LEVEL[main.state.level] || ""}`;
-  chip.textContent = main.unified ? `GPU ${pctText(main.load)}`
-    : main.dedicated_total ? `GPU ${fmt(main.dedicated)} / ${fmt(main.dedicated_total)}` : `GPU ${fmt(main.dedicated)}`;
-  chip.title = `${main.name}: ${main.state.title}. ${main.state.detail} Load ${pctText(main.load)}.`;
-  $("#gpu-title").textContent = gpus.length > 1 ? "GPU memory" : main.name;
-  $("#gpu-sub").textContent = gpus.length > 1 ? `${gpus.length} GPUs` : main.unified ? "unified memory" : main.dedicated_total && !main.integrated ? `${fmt(main.dedicated_total)} of its own` : "";
-  const pill = $("#gpu-state");
-  pill.className = `pill ${GPU_LEVEL[main.state.level] || ""}`;
-  pill.textContent = main.state.title;
+  const chip = $("#gpu-pill");
+  if (!gpus.length) { chip.classList.add("hidden"); return; }
+  const main = gpus[0], s = main.sensors || {};
+  chip.className = `pill link-pill ${main.level}`;
+  const temp = s.temp != null ? ` · ${Math.round(s.temp)} °C` : "";
+  chip.textContent = (main.unified ? `GPU ${pctText(main.load)}`
+    : main.dedicated_total ? `GPU ${fmt(main.dedicated)} / ${fmt(main.dedicated_total)}` : `GPU ${fmt(main.dedicated)}`) + temp;
+  chip.title = `${main.name}: ${main.state.title}. ${main.state.detail}${main.heat ? ` ${main.heat.detail}` : ""} Load ${pctText(main.load)}. Click to open the GPU tab.`;
+  if (S.tab !== "gpu") return;
+  $("#gpu-title").textContent = gpus.length > 1 ? `${gpus.length} GPUs` : main.name;
+  $("#gpu-sub").textContent = gpus.length > 1 ? "" : main.unified ? "unified memory" : main.dedicated_total && !main.integrated ? `${fmt(main.dedicated_total)} of its own` : "";
+  const pills = (a) => [a.state, a.heat].filter(Boolean).map((x) => `<span class="pill ${x.level}">${esc(x.title)}</span>`).join("");
+  setHtml("#gpu-pills", gpus.length > 1 ? "" : pills(main));
   setHtml("#gpu-body", gpus.map((a, i) => `<div class="body gpu-block">
-    ${gpus.length > 1 ? `<div class="gpu-name"><b>${esc(a.name)}</b> <span class="pill ${GPU_LEVEL[a.state.level] || ""}">${esc(a.state.title)}</span></div>` : ""}
-    <div class="gpu-grid">
-      <div class="gpu-now">
-        <p class="paging-detail">${esc(a.state.detail)}</p>
-        ${gpuBars(a, st)}
-        ${gpuTiles(a, i)}
-      </div>
-      ${i === 0 ? `<div class="gpu-hour"><div class="small muted label-top first">The last hour <span id="gpu-read" class="gpu-read"></span></div><div id="gpu-chart" class="paging-chart gpu-chart"></div>
-        <div class="legend"><span class="item"><span class="sw" style="background:${GPU_COLORS[0]}"></span>${a.unified ? "GPU memory in use" : "Dedicated in use"}</span>
-        <span class="item"><span class="sw" style="background:#e07b39"></span>GPU load (right axis)</span>
-        ${a.dedicated_total && !a.integrated ? `<span class="item"><span class="sw dash"></span>On the card ${fmt(a.dedicated_total)}</span>` : ""}</div></div>` : ""}
-    </div>
+    ${gpus.length > 1 ? `<div class="gpu-name"><b>${esc(a.name)}</b> ${pills(a)}</div>` : ""}
+    <p class="gpu-detail">${esc(a.state.detail)}${a.heat ? ` ${esc(a.heat.detail)}` : ""}</p>
+    ${gpuTiles(a, i)}
+    ${i === 0 ? gpuCharts(a) : ""}
+    ${gpuBars(a, st)}
     ${gpuTable(a, i)}</div>`).join(""));
-  renderGpuChart(st);
+  renderGpuCharts(st);
   refreshTip();
 }
-let gpuPoints = [];
-function renderGpuChart(st) {
-  const el = $("#gpu-chart");
-  const a = (st.gpus || [])[0];
-  if (!el || !a) return;
-  const pts = (st.history || []).filter((p) => p.vram != null);
-  gpuPoints = pts;
+
+// A chart of two figures over the last hour: one on the left axis (an area), one on the right axis (a line).
+const gpuChartData = {};
+function dualChart(id, pts, c) {
+  const el = $(`#gpu-chart-${id}`);
+  if (!el) return;
+  gpuChartData[id] = { pts, c };
   if (pts.length < 2) { el.innerHTML = `<div class="empty">Collecting…</div>`; return; }
-  const W = Math.max(300, el.clientWidth), H = 200, L = 52, R = 40, T = 8, B = 20;
+  const W = Math.max(300, el.clientWidth), H = 200, L = 52, R = 46, T = 8, B = 20;
   const t0 = pts[0].t, t1 = pts[pts.length - 1].t, span = Math.max(60, t1 - t0);
-  const cap = a.dedicated_total && !a.integrated ? a.dedicated_total : 0;
-  const ymax = Math.max(cap, ...pts.map((p) => p.vram * 1.25), 256 * MB);
   const x = (t) => L + ((t - t0) / span) * (W - L - R);
-  const y = (v) => T + (1 - v / ymax) * (H - T - B);
-  const yl = (v) => T + (1 - v / 100) * (H - T - B);
-  const line = (f) => pts.map((p, k) => `${k ? "L" : "M"}${x(p.t).toFixed(1)},${f(p).toFixed(1)}`).join("");
-  const area = `${line((p) => y(p.vram))}L${x(t1).toFixed(1)},${y(0)}L${x(t0).toFixed(1)},${y(0)}Z`;
-  const steps = [GB / 4, GB / 2, GB, 2 * GB, 4 * GB, 8 * GB, 16 * GB];
-  const step = steps.find((s) => ymax / s <= 5) || 32 * GB;
+  const yL = (v) => T + (1 - v / c.left.max) * (H - T - B);
+  const yR = (v) => T + (1 - v / c.right.max) * (H - T - B);
+  const has = (side) => pts.some((p) => p[c[side].key] != null);
+  const line = (side, y) => pts.filter((p) => p[c[side].key] != null).map((p, k) => `${k ? "L" : "M"}${x(p.t).toFixed(1)},${y(p[c[side].key]).toFixed(1)}`).join("");
   let grid = "";
-  for (let v = 0; v <= ymax; v += step) grid += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${L - 6}" y="${y(v) + 4}" class="axis" text-anchor="end">${fmt(v).replace(" ", " ")}</text>`;
-  for (const v of [0, 50, 100]) grid += `<text x="${W - R + 6}" y="${yl(v) + 4}" class="axis">${v}%</text>`;
+  for (const v of c.left.ticks) grid += `<line x1="${L}" x2="${W - R}" y1="${yL(v)}" y2="${yL(v)}" class="grid"/><text x="${L - 6}" y="${yL(v) + 4}" class="axis" text-anchor="end">${c.left.tick(v)}</text>`;
+  if (has("right")) for (const v of c.right.ticks) grid += `<text x="${W - R + 6}" y="${yR(v) + 4}" class="axis">${c.right.tick(v)}</text>`;
+  const leftPath = has("left") ? line("left", yL) : "";
+  const leftShape = !leftPath ? "" : c.left.area
+    ? `<path d="${leftPath}L${x(t1).toFixed(1)},${yL(0)}L${x(pts.find((p) => p[c.left.key] != null).t).toFixed(1)},${yL(0)}Z" fill="${c.left.color}" fill-opacity=".28" stroke="${c.left.color}" stroke-width="1.5"/>`
+    : `<path d="${leftPath}" fill="none" stroke="${c.left.color}" stroke-width="2"/>`;
   const mins = Math.round(span / 60);
-  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" id="gpu-svg">${grid}
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${grid}
     <text x="${L}" y="${H - 4}" class="axis">${mins} min ago</text><text x="${W - R}" y="${H - 4}" class="axis" text-anchor="end">now</text>
-    <path d="${area}" fill="${GPU_COLORS[0]}" fill-opacity=".28" stroke="${GPU_COLORS[0]}" stroke-width="1.5"/>
-    <path d="${line((p) => yl(p.gpu_load || 0))}" fill="none" stroke="#e07b39" stroke-width="1.5"/>
-    ${cap ? `<line x1="${L}" x2="${W - R}" y1="${y(cap)}" y2="${y(cap)}" class="capline"/>` : ""}
-    <line id="gpu-cross" x1="0" x2="0" y1="${T}" y2="${H - B}" class="cross hidden"/></svg>`;
+    ${leftShape}${has("right") ? `<path d="${line("right", yR)}" fill="none" stroke="${c.right.color}" stroke-width="1.5"/>` : ""}
+    ${c.cap ? `<line x1="${L}" x2="${W - R}" y1="${yL(c.cap)}" y2="${yL(c.cap)}" class="capline"/>` : ""}
+    <line x1="0" x2="0" y1="${T}" y2="${H - B}" class="cross hidden"/></svg>`;
   el.dataset.geom = JSON.stringify({ W, L, R, t0, span });
 }
+function ticks(max, steps) {
+  const step = steps.find((s) => max / s <= 5) || steps[steps.length - 1];
+  const out = [];
+  for (let v = 0; v <= max + 1e-9; v += step) out.push(v);
+  return out;
+}
+function renderGpuCharts(st) {
+  const a = (st.gpus || [])[0];
+  if (!a || S.tab !== "gpu") return;
+  const s = a.sensors || {};
+  const pts = (st.history || []).filter((p) => p.vram != null);
+  const cap = a.dedicated_total && !a.integrated ? a.dedicated_total : 0;
+  const memMax = Math.max(cap, ...pts.map((p) => p.vram * 1.25), 256 * MB);
+  const percent = { max: 100, ticks: [0, 50, 100], tick: (v) => `${v}%` };
+  dualChart("mem", pts, {
+    left: { key: "vram", color: GPU_COLORS[0], area: true, max: memMax, ticks: ticks(memMax, [GB / 4, GB / 2, GB, 2 * GB, 4 * GB, 8 * GB, 16 * GB, 32 * GB]), tick: (v) => fmt(v).replace(" ", "\u00a0"), label: "in use", fmt },
+    right: { ...percent, key: "gpu_load", color: LOAD_COLOR, label: "load", fmt: pctText },
+    cap,
+  });
+  const watts = s.power_w != null;
+  const tempMax = Math.max(100, s.shutdown || 0, ...pts.map((p) => p.gpu_temp || 0));
+  const powerMax = watts ? Math.max(s.power_limit_w || 0, ...pts.map((p) => p.gpu_power || 0), 50) : 100;
+  dualChart("heat", pts, {
+    left: { key: "gpu_temp", color: TEMP_COLOR, max: tempMax, ticks: ticks(tempMax, [25, 50]), tick: (v) => `${v}\u00a0°C`, label: "temperature", fmt: (v) => `${Math.round(v)} °C` },
+    right: watts ? { key: "gpu_power", color: POWER_COLOR, max: powerMax, ticks: ticks(powerMax, [50, 100, 200, 250, 500]), tick: (v) => `${v} W`, label: "power", fmt: (v) => `${Math.round(v)} W` }
+      : { ...percent, key: "gpu_power_pct", color: POWER_COLOR, label: "power", fmt: pctText },
+    cap: s.temp != null ? (s.slowdown || 90) : 0,
+  });
+}
 function gpuHover(e) {
-  const el = $("#gpu-chart"), svg = $("#gpu-svg");
-  if (!el || !svg || !gpuPoints.length) return;
+  const el = e.target.closest(".gpu-chart");
+  const svg = el?.querySelector("svg");
+  const d = el && gpuChartData[el.dataset.chart];
+  if (!svg || !d || !d.pts.length) return;
   const g = JSON.parse(el.dataset.geom);
   const r = svg.getBoundingClientRect();
   const t = g.t0 + ((((e.clientX - r.left) / r.width) * g.W - g.L) / (g.W - g.L - g.R)) * g.span;
-  const p = gpuPoints.reduce((best, q) => (Math.abs(q.t - t) < Math.abs(best.t - t) ? q : best), gpuPoints[0]);
+  const p = d.pts.reduce((best, q) => (Math.abs(q.t - t) < Math.abs(best.t - t) ? q : best), d.pts[0]);
   const cx = g.L + ((p.t - g.t0) / g.span) * (g.W - g.L - g.R);
-  const cross = $("#gpu-cross");
+  const cross = svg.querySelector(".cross");
   cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.classList.remove("hidden");
-  $("#gpu-read").innerHTML = `· ${new Date(p.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}: <b>${fmt(p.vram)}</b> in use, load <b>${pctText(p.gpu_load)}</b>`;
+  const part = (side) => (p[d.c[side].key] != null ? `${d.c[side].label} <b>${d.c[side].fmt(p[d.c[side].key])}</b>` : "");
+  $(`#gpu-read-${el.dataset.chart}`).innerHTML = `· ${new Date(p.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}: ${[part("left"), part("right")].filter(Boolean).join(", ")}`;
+}
+function gpuLeave(e) {
+  const el = e.target.closest(".gpu-chart");
+  if (!el || e.relatedTarget?.closest?.(".gpu-chart") === el) return;
+  el.querySelector(".cross")?.classList.add("hidden");
+  const r = $(`#gpu-read-${el.dataset.chart}`);
+  if (r) r.textContent = "";
+}
+
+// ------------------------------------------------------------------ tabs: Memory and GPU, in the address (#gpu)
+function tabFromHash() { return location.hash === "#gpu" ? "gpu" : "memory"; }
+function applyTab() {
+  const st = S.state;
+  const hasGpu = !!(st && st.ready && st.gpus && st.gpus.length);
+  if (S.tab === "gpu" && st && st.ready && !hasGpu) S.tab = "memory";
+  $("#tab-gpu-link").classList.toggle("hidden", !hasGpu);
+  document.querySelectorAll("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === S.tab));
+  $("#tab-memory").classList.toggle("hidden", S.tab !== "memory");
+  $("#tab-gpu").classList.toggle("hidden", S.tab !== "gpu");
 }
 
 // ------------------------------------------------------------------ memory needed
@@ -651,6 +710,7 @@ function render() {
     return;
   }
   const ranked = rankedApps(st);
+  applyTab();
   renderHeader(st);
   renderAdvice(st, ranked);
   renderRam(st, ranked);
@@ -719,16 +779,14 @@ document.addEventListener("keydown", (e) => {
 });
 $("#chart").addEventListener("mousemove", chartHover);
 $("#chart").addEventListener("mouseleave", chartLeave);
-$("#gpu-body").addEventListener("mousemove", (e) => { if (e.target.closest("#gpu-chart")) gpuHover(e); });
-$("#gpu-body").addEventListener("mouseout", (e) => {
-  if (!e.target.closest("#gpu-chart") || e.relatedTarget?.closest?.("#gpu-chart")) return;
-  $("#gpu-cross")?.classList.add("hidden");
-  const r = $("#gpu-read");
-  if (r) r.textContent = "";
-});
-window.addEventListener("resize", () => { if (S.state && S.state.ready) { renderChart(S.state); if (S.state.paging) renderPagingChart(S.state); renderGpuChart(S.state); } });
+$("#gpu-body").addEventListener("mousemove", (e) => { if (e.target.closest(".gpu-chart")) gpuHover(e); });
+$("#gpu-body").addEventListener("mouseout", gpuLeave);
+$("#gpu-pill").addEventListener("click", () => { location.hash = "#gpu"; });
+window.addEventListener("hashchange", () => { S.tab = tabFromHash(); hideTip(); render(); window.scrollTo(0, 0); });
+window.addEventListener("resize", () => { if (S.state && S.state.ready) { renderChart(S.state); if (S.state.paging) renderPagingChart(S.state); renderGpuCharts(S.state); } });
 
 (function init() {
+  S.tab = tabFromHash();
   const show = load(KEYS.show);
   if (SHOW.includes(show)) S.show = show;
   const sort = load(KEYS.sort);

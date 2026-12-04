@@ -25,11 +25,13 @@
     <span id="updated" class="updated"></span>
     <span id="version" class="version"></span>
   </div>
+  <nav id="tabs" class="tabs"><a href="#memory" data-tab="memory" class="on">Memory</a><a href="#gpu" data-tab="gpu" id="tab-gpu-link" class="hidden">GPU</a></nav>
   <div id="version-banner" class="version-banner hidden"></div>
 </header>
 
 <main>
   <div id="error" class="error-banner hidden"></div>
+  <div id="tab-memory">
   <div id="advice" class="callout hidden"></div>
 
   <div class="grid2">
@@ -69,11 +71,6 @@
     </div>
   </section>
 
-  <section class="panel hidden" id="gpu-panel">
-    <div class="head"><h2 id="gpu-title">GPU memory</h2><span id="gpu-sub" class="muted small"></span><span class="spacer"></span><span id="gpu-state" class="pill"></span></div>
-    <div id="gpu-body"></div>
-  </section>
-
   <section id="demand" class="panel"></section>
 
   <section class="panel">
@@ -98,6 +95,14 @@
       <p id="apps-note" class="muted small"></p>
     </div>
   </section>
+  </div>
+
+  <div id="tab-gpu" class="hidden">
+    <section class="panel" id="gpu-panel">
+      <div class="head"><h2 id="gpu-title">GPU</h2><span id="gpu-sub" class="muted small"></span><span class="spacer"></span><span id="gpu-pills" class="pills"></span></div>
+      <div id="gpu-body"></div>
+    </section>
+  </div>
 </main>
 
 <div id="tip" class="hidden" role="tooltip"></div>
