@@ -8,7 +8,7 @@
 // raises an alert (GET /api/paging) and the app shows it once as a desktop notification.
 
 import { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, shell } from 'electron';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -202,12 +202,38 @@ function trayMenu() {
   ]);
 }
 
+const NOTIFY_ICONS = 'HKCU\\Control Panel\\NotifyIconSettings';
+
+function reg(args) {
+  return new Promise((resolve) => execFile('reg', args, { windowsHide: true }, (err, out) => resolve(err ? '' : out)));
+}
+
+/** Windows 11 puts a new tray icon behind the ^ of hidden icons, where closing the window seems to lose the app.
+ * Show ours on the taskbar the first time Explorer lists it, unless the person has chosen already (IsPromoted set,
+ * 1 shown or 0 hidden, in Settings > Personalisation > Taskbar > Other system tray icons). */
+async function showTrayIconOnTaskbar(tries = 6) {
+  if (process.platform !== 'win32') return;
+  const out = await reg(['query', NOTIFY_ICONS, '/s', '/v', 'ExecutablePath']);
+  const exe = process.execPath.toLowerCase();
+  // one block per key: "HKEY_CURRENT_USER\Control Panel\NotifyIconSettings\<id>" then "    ExecutablePath    REG_SZ    <exe>"
+  const key = out.split(/\r?\n\r?\n/)
+    .map((block) => block.trim().match(/^(HKEY_[^\r\n]+)\r?\n\s+ExecutablePath\s+REG_SZ\s+(.+)$/))
+    .find((m) => m && m[2].trim().toLowerCase() === exe)?.[1].trim();
+  if (!key) {
+    if (tries > 1) setTimeout(() => showTrayIconOnTaskbar(tries - 1), 3000);   // Explorer adds the entry a moment later
+    return;
+  }
+  if (/IsPromoted/.test(await reg(['query', key, '/v', 'IsPromoted']))) return;
+  await reg(['add', key, '/v', 'IsPromoted', '/t', 'REG_DWORD', '/d', '1', '/f']);
+}
+
 function makeTray() {
   const image = nativeImage.createFromPath(existsSync(ICON) ? ICON : devIcon).resize({ width: 16, height: 16 });
   tray = new Tray(image);
   tray.setToolTip(app.isPackaged ? NAME : `${NAME} (dev)`);
   tray.setContextMenu(trayMenu());
   tray.on('click', showWindow);
+  showTrayIconOnTaskbar();
 }
 
 async function pagingStatus() {

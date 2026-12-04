@@ -23,7 +23,7 @@ to install.
 - **Memory needed vs RAM:** what all programs together have asked for compared with the physical RAM. On Windows
   that is the commit charge, compared with both the RAM and the commit limit.
 
-Version 1.4.0.
+Version 1.4.1.
 
 ## Run it
 
@@ -81,6 +81,9 @@ administrator rights. The installer is not code-signed, so Windows SmartScreen m
 Uninstall it from **Settings > Apps**.
 
 Closing the window keeps the app running in the notification area (tray), where it goes on watching the memory.
+Windows 11 hides new tray icons behind the **^** next to the clock, so the app shows its icon on the taskbar the
+first time it runs (unless you already chose otherwise in **Settings > Personalisation > Taskbar > Other system
+tray icons**). Starting RAM Health again from the Start menu also brings the window back.
 When paging to disk starts it shows a desktop notification with the largest apps, once per episode: a new one
 comes only after 10 minutes without paging. Clicking it opens the window. The tray icon's menu has:
 
