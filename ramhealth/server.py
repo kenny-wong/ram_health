@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import model, version
+from . import gpu, model, version
 
 NAME = "RAM Health"
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -86,7 +86,8 @@ class Sampler:
                 apps = model.group_apps(procs)
                 self.history.add(now, {"used": sample["used"], "needed": sample["demand"]["needed"],
                                        "compressed": sample["compressed"], "available": sample["available"],
-                                       "swapouts": sample["swapouts"], "swapins": sample.get("swapins", 0)},
+                                       "swapouts": sample["swapouts"], "swapins": sample.get("swapins", 0),
+                                       **gpu.history_point(sample.get("gpus") or [])},
                                  apps, self.collector.sort)
                 self._watch_paging(now, sample, apps)
             except Exception as e:
@@ -179,6 +180,7 @@ def view(sampler: Sampler) -> dict:
         "pressure": s["pressure"],
         "verdict": verdict, "reason": reason, "swap_leftover": leftover, "swapped_recently": swapped,
         "paging": paging,
+        "gpus": s.get("gpus") or [],
         "apps": apps,
         "total": model.sum_apps(f"All {len(s['procs'])} processes", apps),
         "split": {"updated": split_updated, "every": SPLIT_EVERY} if c.measures_split else None,

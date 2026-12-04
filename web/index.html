@@ -19,6 +19,7 @@
     <span id="machine" class="machine"></span>
     <span id="verdict" class="pill">…</span>
     <span id="paging-pill" class="pill hidden"></span>
+    <span id="gpu-pill" class="pill hidden"></span>
     <span id="verdict-reason" class="small muted reason"></span>
     <span class="spacer"></span>
     <span id="updated" class="updated"></span>
@@ -66,6 +67,11 @@
         <div id="paging-summary" class="muted small"></div>
       </div>
     </div>
+  </section>
+
+  <section class="panel hidden" id="gpu-panel">
+    <div class="head"><h2 id="gpu-title">GPU memory</h2><span id="gpu-sub" class="muted small"></span><span class="spacer"></span><span id="gpu-state" class="pill"></span></div>
+    <div id="gpu-body"></div>
   </section>
 
   <section id="demand" class="panel"></section>

@@ -9,6 +9,9 @@
   and GlobalMemoryStatusEx for the RAM.
 - "Memory Compression" is a process whose private working set is the compressed store: it is shown as compressed
   memory, not as an app.
+- The GPUs: DXGI names each graphics adapter and gives its memory sizes; the GPU counters (a query of their own,
+  so a PC without them still reads the memory) give what each adapter and process holds and how busy each engine
+  is. gpu.py turns them into what the page shows.
 
 The parts that decide what the page shows (names, grouping, segments, pressure) are plain functions, tested on
 any system; only Collector touches Windows.
@@ -17,6 +20,8 @@ from __future__ import annotations
 
 import re
 import time
+
+from . import gpu
 
 PLATFORM = "windows"
 SAMPLE_EVERY = 3
@@ -171,6 +176,13 @@ RATE_COUNTERS = {"pages_out": r"\Memory\Pages Output/sec", "pages_in": r"\Memory
                  "pagefile_pct": r"\Paging File(_Total)\% Usage"}
 PROCESS_COUNTERS = {"pid": r"\Process(*)\ID Process", "ws": r"\Process(*)\Working Set - Private",
                     "private": r"\Process(*)\Private Bytes"}
+GPU_COUNTERS = {"gpu_proc_mem": r"\GPU Process Memory(*)\Dedicated Usage",
+                "gpu_proc_shared": r"\GPU Process Memory(*)\Shared Usage",
+                "gpu_mem": r"\GPU Adapter Memory(*)\Dedicated Usage",
+                "gpu_shared": r"\GPU Adapter Memory(*)\Shared Usage",
+                "gpu_engine": r"\GPU Engine(*)\Utilization Percentage"}
+DXGI_FACTORY1 = "770aae78-f26f-4dba-a829-253c83d1b387"
+DXGI_SOFTWARE = 2      # DXGI_ADAPTER_FLAG_SOFTWARE: Microsoft Basic Render Driver
 
 
 class Collector:
@@ -199,6 +211,16 @@ class Collector:
             h = w.HANDLE()
             if self.pdh.PdhAddEnglishCounterW(self.query, path, 0, self.c.byref(h)) == 0:
                 self.counters[key] = h
+        self.gpu_query = w.HANDLE()
+        if self.pdh.PdhOpenQueryW(None, 0, self.c.byref(self.gpu_query)) == 0:
+            for key, path in GPU_COUNTERS.items():
+                h = w.HANDLE()
+                if self.pdh.PdhAddEnglishCounterW(self.gpu_query, path, 0, self.c.byref(h)) == 0:
+                    self.counters[key] = h
+            self.pdh.PdhCollectQueryData(self.gpu_query)
+        else:
+            self.gpu_query = None
+        self.adapters = self._adapters()
         self.pdh.PdhCollectQueryData(self.query)   # rates need two collections; the first one starts them
         self.last_collect = time.time()
         self.swapouts = 0          # bytes written to the page file since start-up, summed from the rate
@@ -250,22 +272,84 @@ class Collector:
             return 0
         return v.u.doubleValue if double else v.u.largeValue
 
-    def _array(self, key: str) -> list[tuple[str, int]]:
+    def _array(self, key: str, double: bool = False) -> list[tuple[str, int]]:
         """[(instance name, value)] of a wildcard counter. Names repeat (every chrome process is "chrome"), so
-        the counters of one collection are matched by position."""
+        the counters of one collection are matched by position. `double`: a rate read as a float, where items
+        without valid data (a process that just started) count 0."""
         c, w = self.c, self.w
         h = self.counters.get(key)
         if h is None:
             return []
+        fmt = 0x200 if double else 0x400
         size, count = w.DWORD(0), w.DWORD(0)
-        self.pdh.PdhGetFormattedCounterArrayW(h, 0x400, c.byref(size), c.byref(count), None)
+        self.pdh.PdhGetFormattedCounterArrayW(h, fmt, c.byref(size), c.byref(count), None)
         if not size.value:
             return []
         buf = (c.c_byte * size.value)()
-        if self.pdh.PdhGetFormattedCounterArrayW(h, 0x400, c.byref(size), c.byref(count), buf) != 0:
+        if self.pdh.PdhGetFormattedCounterArrayW(h, fmt, c.byref(size), c.byref(count), buf) != 0:
             return []
         items = c.cast(buf, c.POINTER(self.ITEM))
+        if double:
+            return [(items[i].szName, items[i].FmtValue.u.doubleValue if items[i].FmtValue.CStatus in (0, 1) else 0.0)
+                    for i in range(count.value)]
         return [(items[i].szName, items[i].FmtValue.u.largeValue) for i in range(count.value)]
+
+    def _adapters(self) -> list[dict]:
+        """The graphics adapters from DXGI: [{key, name, vendor, dedicated_total, shared_total, software}].
+        COM through its vtable: IDXGIFactory1::EnumAdapters1 is entry 12, IDXGIAdapter1::GetDesc1 entry 10,
+        Release entry 2. Empty when DXGI can't be used."""
+        c, w = self.c, self.w
+        import uuid
+
+        class GUID(c.Structure):
+            _fields_ = [("a", c.c_uint32), ("b", c.c_uint16), ("c", c.c_uint16), ("d", c.c_ubyte * 8)]
+
+        class DESC1(c.Structure):
+            _fields_ = [("Description", w.WCHAR * 128), ("VendorId", w.UINT), ("DeviceId", w.UINT),
+                        ("SubSysId", w.UINT), ("Revision", w.UINT), ("DedicatedVideoMemory", c.c_size_t),
+                        ("DedicatedSystemMemory", c.c_size_t), ("SharedSystemMemory", c.c_size_t),
+                        ("LuidLow", w.DWORD), ("LuidHigh", w.LONG), ("Flags", w.UINT)]
+
+        def method(obj, index, *args):
+            vtable = c.cast(obj, c.POINTER(c.POINTER(c.c_void_p)))[0]
+            return c.WINFUNCTYPE(c.c_long, c.c_void_p, *args)(vtable[index])
+
+        out = []
+        try:
+            u = uuid.UUID(DXGI_FACTORY1)
+            iid = GUID(u.fields[0], u.fields[1], u.fields[2], (c.c_ubyte * 8)(*u.bytes[8:]))
+            factory = c.c_void_p()
+            if c.WinDLL("dxgi").CreateDXGIFactory1(c.byref(iid), c.byref(factory)) != 0 or not factory:
+                return []
+            try:
+                for i in range(16):
+                    adapter = c.c_void_p()
+                    if method(factory, 12, w.UINT, c.POINTER(c.c_void_p))(factory, i, c.byref(adapter)) != 0:
+                        break
+                    try:
+                        d = DESC1()
+                        if method(adapter, 10, c.POINTER(DESC1))(adapter, c.byref(d)) == 0:
+                            out.append({"key": gpu.luid_key(d.LuidHigh, d.LuidLow), "name": d.Description.strip(),
+                                        "vendor": gpu.vendor_name(d.VendorId),
+                                        "dedicated_total": int(d.DedicatedVideoMemory),
+                                        "shared_total": int(d.SharedSystemMemory),
+                                        "software": bool(d.Flags & DXGI_SOFTWARE)})
+                    finally:
+                        method(adapter, 2)(adapter)
+            finally:
+                method(factory, 2)(factory)
+        except (OSError, AttributeError, ValueError):
+            return out
+        return out
+
+    def _gpus(self, procs: list[dict]) -> list[dict]:
+        if not self.gpu_query:
+            return []
+        self.pdh.PdhCollectQueryData(self.gpu_query)
+        owners = {p["pid"]: (p["app"], p["name"]) for p in procs}
+        return gpu.adapters_view(self.adapters, self._array("gpu_proc_mem"), self._array("gpu_proc_shared"),
+                                 self._array("gpu_mem"), self._array("gpu_shared"),
+                                 self._array("gpu_engine", double=True), owners)
 
     def _toolhelp(self) -> dict[int, tuple[int, str]]:
         """pid -> (parent pid, program name)."""
@@ -320,7 +404,8 @@ class Collector:
                         for field in ("ProductName", "FileDescription"):
                             if self.ver.VerQueryValueW(data, rf"\StringFileInfo\{lang}\{field}",
                                                        c.byref(ptr), c.byref(n)) and n.value:
-                                found[field] = c.wstring_at(ptr, n.value).rstrip("\0")
+                                # cut at the first NUL: some files give a length that runs past the string
+                                found[field] = c.wstring_at(ptr, n.value).split("\0", 1)[0]
                         if found:
                             product, description = found.get("ProductName", ""), found.get("FileDescription", "")
                             break
@@ -377,6 +462,11 @@ class Collector:
             procs.append({"pid": pid, "ppid": ppid, "name": exe, "app": friendly_name(exe, product, description),
                           "mem": mem, "in_ram": in_ram, "out": mem - in_ram})
         assign_apps(procs)
+        try:
+            gpus = self._gpus(procs)
+        except Exception as e:      # the GPU figures are extra: never lose the memory over them
+            print(f"Reading the GPU failed: {e}", flush=True)
+            gpus = []
         live = {(p["pid"], p["name"]) for p in procs}
         self.paths = {k: v for k, v in self.paths.items() if k in live}
 
@@ -389,6 +479,7 @@ class Collector:
         used = sum(s["bytes"] for s in segs if s["key"] in ("apps", "compressed", "kernel", "shared"))
         return {
             "procs": procs,
+            "gpus": gpus,
             "ram": ram,
             "segments": segs,
             "used": used,

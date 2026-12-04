@@ -20,10 +20,14 @@ to install.
   RAM is left before it does, with a chart of what was written to and read back from disk in the last hour. The
   header shows the same as a chip: *No paging*, *Paging soon*, *Reading page file* or *Paging now*. The Windows
   desktop app also shows a desktop notification when paging starts.
+- **GPU memory:** how full the graphics card's own memory (VRAM) is, the shared GPU memory it borrows from the
+  RAM, how busy the GPU is (and each of its engines: 3D, copy, video, compute), a chart of the last hour, and every
+  app using the GPU with its dedicated and shared memory and GPU load. The header shows it as a chip, amber when
+  the card's memory is nearly full and red when it is full and spilling into the RAM.
 - **Memory needed vs RAM:** what all programs together have asked for compared with the physical RAM. On Windows
   that is the commit charge, compared with both the RAM and the commit limit.
 
-Version 1.4.1.
+Version 1.5.0.
 
 ## Run it
 
@@ -134,6 +138,19 @@ limit is RAM plus the page file, and why a page file in use is no problem on its
 - **Memory tight / critical** comes from the kernel's own memory pressure level and from what was written to
   swap in the last minute.
 
+### GPU memory
+
+- On Windows the card's name and memory size come from DXGI, and its use from the same performance counters
+  Task Manager reads (*GPU Adapter Memory*, *GPU Process Memory*, *GPU Engine*), without administrator rights.
+  **Dedicated** is memory on the card; **Shared** is RAM the GPU borrows, which Windows allows up to half the RAM
+  and which is much slower. An app's figures count memory it shares with another program (a window's picture is
+  held by the app and by Desktop Window Manager) in both, so the apps can add up to more than the card holds.
+- **GPU load** is the busiest engine, as in Task Manager: an engine's load is the sum over the apps using it.
+- **Nearly full** from 85% of the card's memory, **full** from 95%: past the end, Windows moves GPU data into the
+  RAM and games and AI models slow down.
+- On a Mac, Apple GPUs have no memory of their own and work in the RAM, so the panel shows the GPU's load and
+  the RAM its driver uses (from `ioreg`); macOS doesn't report GPU memory per app.
+
 ### Paging to disk
 
 - **Paging now:** more than 64 MB of memory was written to the page file (or swap) in the last minute.
@@ -180,8 +197,9 @@ disk on every request, so a change there needs only a reload, and the page offer
 |---|---|
 | `ramhealth/server.py` | the HTTP server, the background sampler and the JSON view |
 | `ramhealth/model.py` | grouping into apps, the verdict, the swap rate, the last hour (no system calls) |
-| `ramhealth/windows.py` | Windows figures through ctypes: performance counters, Toolhelp, version info |
-| `ramhealth/mac.py` | macOS figures from `top`, `vm_stat`, `sysctl` and `vmmap` |
+| `ramhealth/gpu.py` | GPU memory, load and the apps using it, from the platform's figures (no system calls) |
+| `ramhealth/windows.py` | Windows figures through ctypes: performance counters, Toolhelp, version info, DXGI |
+| `ramhealth/mac.py` | macOS figures from `top`, `vm_stat`, `sysctl`, `vmmap` and `ioreg` |
 | `web/` | the page: plain HTML, CSS and JavaScript, no build step |
 | `ram_health.cmd`, `ram_health.ps1`, `ram_health.pyw` | the Windows launcher |
 | `ram_health.sh` | the macOS launcher |
@@ -197,7 +215,7 @@ python -m unittest
 ```
 
 The tests cover the parts that decide what the page shows: grouping, the verdict, the swap rate, the history,
-the macOS parsers and the Windows naming, segments and pressure. They run on any system.
+the GPU figures, the macOS parsers and the Windows naming, segments and pressure. They run on any system.
 
 ## License
 

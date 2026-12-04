@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 
+from . import gpu
 from .util import parse_size, run
 
 PLATFORM = "mac"
@@ -145,11 +146,16 @@ class Collector:
             p["app"] = app_name(path, cmdline)
             p["in_ram"] = p["out"] = None   # filled from vmmap by the server
         ram = self.ram
+        try:
+            gpus = gpu.parse_ioreg(run(["ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"], timeout=10).out)
+        except Exception:     # the GPU figures are extra: never lose the memory over them
+            gpus = []
         # What all programs need: their memory in RAM, their compressed or swapped memory at its original size,
         # and the kernel's wired memory. File cache is left out: macOS drops it on demand.
         needed = vm["anonymous"] + vm["compressed_original"] + vm["wired"]
         return {
             "procs": procs,
+            "gpus": gpus,
             "ram": ram,
             "segments": segments(ram, vm),
             "used": max(0, ram - vm["file_cache"] - vm["free"]),
