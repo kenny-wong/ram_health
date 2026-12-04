@@ -140,7 +140,7 @@ def view(sampler: Sampler) -> dict:
         "compressed": s["compressed"],
         "demand": s["demand"],
         "swap": s["swap"],
-        "stats": s["stats"],
+        "tiles": model.tiles(c.platform, {**s, "ram": c.ram}),
         "pressure": s["pressure"],
         "verdict": verdict, "reason": reason, "swap_leftover": leftover, "swapped_recently": swapped,
         "apps": apps,

@@ -160,8 +160,8 @@ class Collector:
             "swapouts": vm["swapouts"],
             "pressure": pressure_level(_sysctl("kern.memorystatus_vm_pressure_level")),
             "stats": [
-                {"label": "Wired (kernel)", "bytes": phys["wired"] or vm["wired"]},
-                {"label": "Compressed", "bytes": vm["compressor_ram"],
+                {"key": "wired", "label": "Wired (kernel)", "bytes": phys["wired"] or vm["wired"]},
+                {"key": "compressed", "label": "Compressed", "bytes": vm["compressor_ram"],
                  "hint": f"holding {vm['compressed_original'] // 1024 ** 2} MB of program memory"},
             ],
         }

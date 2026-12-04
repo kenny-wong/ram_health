@@ -177,15 +177,42 @@ function renderRam(st, ranked) {
   setHtml("#apps-bar", bar(appSegs.map((s) => (s.free ? { ...s, color: null } : s)), st.ram));
   setHtml("#apps-legend", legend(appSegs.filter((s) => !s.free)));
 
-  const swapWord = st.platform === "windows" ? "Page file used" : "Swap used";
-  const tiles = [
-    { label: "In use", value: fmt(st.used), hint: `${pct(st.used, st.ram)} of the RAM` },
-    { label: "Available", value: fmt(st.available), hint: st.platform === "windows" ? "standby cache + free" : "file cache + free" },
-    { label: swapWord, value: `${fmt(st.swap.used)}`, hint: st.swap.total ? `of ${fmt(st.swap.total)}` : "" },
-    ...st.stats.map((s) => ({ label: s.label, value: fmt(s.bytes), hint: s.hint || "" })),
-  ];
-  setHtml("#ram-stats", tiles.map((t) => `<div class="stat"><div class="v">${t.value}</div><div class="k">${esc(t.label)}</div>${t.hint ? `<div class="h">${esc(t.hint)}</div>` : ""}</div>`).join(""));
+  setHtml("#ram-stats", st.tiles.map((t) => `<div class="stat"${t.tip ? ` tabindex="0" data-tip="${esc(t.tip)}" data-key="${esc(t.key)}"` : ""}>
+    <div class="v">${fmt(t.bytes)}</div><div class="k">${esc(t.label)}${t.tip ? `<span class="i" aria-hidden="true">i</span>` : ""}</div>
+    ${t.hint ? `<div class="h">${esc(t.hint)}</div>` : ""}</div>`).join(""));
+  refreshTip();
 }
+
+// ------------------------------------------------------------------ tooltips on the figure tiles
+// One floating box, kept inside the window. Tiles are drawn again every few seconds, so the open tip follows
+// its tile by key and takes the new text.
+let tipKey = null;
+function showTip(el) {
+  const box = $("#tip");
+  tipKey = el.dataset.key;
+  box.textContent = el.dataset.tip;
+  box.classList.remove("hidden");
+  const r = el.getBoundingClientRect(), b = box.getBoundingClientRect(), pad = 8;
+  const left = Math.min(Math.max(pad, r.left), window.innerWidth - b.width - pad);
+  const below = r.bottom + 6, above = r.top - b.height - 6;
+  box.style.left = `${left}px`;
+  box.style.top = `${below + b.height + pad <= window.innerHeight || above < pad ? below : above}px`;
+}
+function hideTip() {
+  tipKey = null;
+  $("#tip").classList.add("hidden");
+}
+function refreshTip() {
+  if (!tipKey) return;
+  const el = document.querySelector(`.stat[data-key="${tipKey}"]`);
+  el ? showTip(el) : hideTip();
+}
+const tipOf = (e) => e.target.closest?.("[data-tip]");
+document.addEventListener("mouseover", (e) => { const el = tipOf(e); if (el) showTip(el); });
+document.addEventListener("mouseout", (e) => { if (tipOf(e) && !tipOf({ target: e.relatedTarget || document.body })) hideTip(); });
+document.addEventListener("focusin", (e) => { const el = tipOf(e); if (el) showTip(el); });
+document.addEventListener("focusout", (e) => { if (tipOf(e)) hideTip(); });
+window.addEventListener("scroll", hideTip, { passive: true });
 
 // ------------------------------------------------------------------ the last hour
 let chartPoints = [];
@@ -433,6 +460,7 @@ document.addEventListener("click", (e) => {
 $("#search").addEventListener("input", (e) => { S.query = e.target.value; render(); });
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && document.activeElement !== $("#search")) { e.preventDefault(); $("#search").focus(); }
+  if (e.key === "Escape") hideTip();
   if (e.key === "Escape" && document.activeElement === $("#search")) { $("#search").value = ""; S.query = ""; render(); }
 });
 $("#chart").addEventListener("mousemove", chartHover);

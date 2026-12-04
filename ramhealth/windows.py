@@ -395,9 +395,12 @@ class Collector:
             "swapouts": self.swapouts,
             "pressure": pressure_level(available, ram, commit, limit),
             "stats": [
-                {"label": "Committed", "bytes": commit, "hint": f"of a {gb(limit)} limit (RAM + page file)"},
-                {"label": "Standby cache", "bytes": cnt["standby"], "hint": "files kept in RAM, freed on demand"},
-                {"label": "Kernel pools", "bytes": cnt["pool_paged"] + cnt["pool_nonpaged"],
-                 "hint": f"paged {gb(cnt['pool_paged'])}, non-paged {gb(cnt['pool_nonpaged'])}"},
+                {"key": "commit", "label": "Committed", "bytes": commit,
+                 "hint": f"of a {gb(limit)} limit (RAM + page file)"},
+                {"key": "standby", "label": "Standby cache", "bytes": cnt["standby"],
+                 "hint": "files kept in RAM, freed on demand"},
+                {"key": "pools", "label": "Kernel pools", "bytes": cnt["pool_paged"] + cnt["pool_nonpaged"],
+                 "hint": f"paged {gb(cnt['pool_paged'])}, non-paged {gb(cnt['pool_nonpaged'])}",
+                 "paged": cnt["pool_paged"], "nonpaged": cnt["pool_nonpaged"]},
             ],
         }
