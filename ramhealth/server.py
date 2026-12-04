@@ -61,6 +61,8 @@ class Sampler:
         self.swapouts: deque[tuple[float, int]] = deque(maxlen=60)
         self.swapins: deque[tuple[float, int]] = deque(maxlen=60)
         self.history = model.History()
+        self.paging: dict = {}
+        self.alerts = model.PagingAlerts()
         # macOS: pid -> (in RAM, compressed or swapped) from vmmap
         self.split: dict[int, tuple[int, int]] = {}
         self.split_updated = 0.0
@@ -86,11 +88,33 @@ class Sampler:
                                        "compressed": sample["compressed"], "available": sample["available"],
                                        "swapouts": sample["swapouts"], "swapins": sample.get("swapins", 0)},
                                  apps, self.collector.sort)
+                self._watch_paging(now, sample, apps)
             except Exception as e:
                 traceback.print_exc()
                 with self.lock:
                     self.error = str(e)
             time.sleep(self.collector.sample_every)
+
+    def _watch_paging(self, now: float, sample: dict, apps: list[dict]) -> None:
+        """The paging state of this sample, and an alert when paging starts (shown by the desktop app)."""
+        c = self.collector
+        with self.lock:
+            written = model.swapped_recently(list(self.swapouts))
+            read = model.swapped_recently(list(self.swapins))
+            points = list(self.history.points)
+        p = model.paging(c.platform, written, read, sample["available"], c.ram, sample["pressure"], points,
+                         c.exact_reads)
+        title, body = model.alert_text(c.platform, p, apps, c.sort)
+        with self.lock:
+            self.paging = p
+            self.alerts.update(now, p["state"], title, body)
+
+    def paging_status(self) -> dict:
+        """What the desktop app polls for: the state now and the last alert, which it shows once by id."""
+        with self.lock:
+            p, alert = dict(self.paging), self.alerts.last
+        return {"ready": bool(p), "started": version.RUNNING["started"], "state": p.get("state"),
+                "title": p.get("title"), "detail": p.get("detail"), "alert": alert}
 
     def measure_split_now(self) -> None:
         self._split_wake.set()
@@ -126,8 +150,10 @@ def view(sampler: Sampler) -> dict:
         swapouts = list(sampler.swapouts)
         swapins = list(sampler.swapins)
         points = list(sampler.history.points)
+        paging_now = dict(sampler.paging)
     base = {"name": NAME, "platform": c.platform, "os": c.os, "ram": c.ram, "columns": c.columns, "sort": c.sort,
-            "version": version.view(), "error": error, "updated": updated}
+            "version": version.view(), "error": error, "updated": updated,
+            "desktop": bool(os.environ.get("RAMHEALTH_SUPERVISED"))}
     if not s:
         return {**base, "ready": False}
     apps = model.group_apps(model.apply_split(s["procs"], split))
@@ -137,8 +163,8 @@ def view(sampler: Sampler) -> dict:
     verdict, reason, leftover = model.verdict(c.platform, s["pressure"], swapped, s["swap"]["used"],
                                               s["swap"]["total"])
     bars = model.paging_bars(points)
-    paging = {**model.paging(c.platform, swapped, model.swapped_recently(swapins), s["available"], c.ram,
-                             s["pressure"], points, c.exact_reads),
+    paging = {**(paging_now or model.paging(c.platform, swapped, model.swapped_recently(swapins), s["available"],
+                                            c.ram, s["pressure"], points, c.exact_reads)),
               "exact_reads": c.exact_reads, "bars": bars, "summary": model.paging_summary(bars)}
     return {
         **base,
@@ -202,6 +228,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(view(SAMPLER))
             if path == "/api/version":
                 return self._json(version.view())
+            if path == "/api/paging":
+                return self._json(SAMPLER.paging_status())
             return self._json({"error": "Not found"}, 404)
         except Exception as e:
             traceback.print_exc()

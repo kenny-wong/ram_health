@@ -18,11 +18,12 @@ to install.
 - **The last hour:** a chart of memory in use, compressed memory, and what programs need against the RAM.
 - **Paging to disk:** whether memory is going to the page file (or swap) now, whether it soon will, and how much
   RAM is left before it does, with a chart of what was written to and read back from disk in the last hour. The
-  header shows the same as a chip: *No paging*, *Paging soon*, *Reading page file* or *Paging now*.
+  header shows the same as a chip: *No paging*, *Paging soon*, *Reading page file* or *Paging now*. The Windows
+  desktop app also shows a desktop notification when paging starts.
 - **Memory needed vs RAM:** what all programs together have asked for compared with the physical RAM. On Windows
   that is the commit charge, compared with both the RAM and the commit limit.
 
-Version 1.3.0.
+Version 1.4.0.
 
 ## Run it
 
@@ -77,7 +78,16 @@ npm run dist      :: dist\RAM-Health-Setup-<version>.exe
 Run the setup file. It installs for the current user only, into `%LOCALAPPDATA%\Programs\RAM Health`, and needs no
 administrator rights. The installer is not code-signed, so Windows SmartScreen may warn the first time: choose
 **More info > Run anyway**. The app's server listens on port 7790, so it can run beside the scripts' copy on 7789.
-Closing the window stops it. Uninstall it from **Settings > Apps**.
+Uninstall it from **Settings > Apps**.
+
+Closing the window keeps the app running in the notification area (tray), where it goes on watching the memory.
+When paging to disk starts it shows a desktop notification with the largest apps, once per episode: a new one
+comes only after 10 minutes without paging. Clicking it opens the window. The tray icon's menu has:
+
+- **Paging notifications**: on or off.
+- **Start with Windows**: starts the app at sign-in, in the tray only.
+- **Send a test notification**: shows what a notification looks like.
+- **Quit RAM Health**: stops the app and its server.
 
 `npm run app` runs the desktop app from the source, on port 7791.
 
