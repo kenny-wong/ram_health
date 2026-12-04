@@ -302,6 +302,47 @@ def tip(platform: str, t: dict, s: dict) -> str:
     return tips.get(key, "")
 
 
+PAGING_STATES = ("now", "reading")   # states in which memory is going to or coming back from disk
+ALERT_QUIET = 10 * 60                 # a new alert only after this many seconds without paging
+
+
+class PagingAlerts:
+    """Turns the paging state of each sample into alerts: one when paging starts, none while it goes on or
+    stops and starts again within ALERT_QUIET seconds. The desktop app shows each new alert once, by id."""
+
+    def __init__(self, quiet: float = ALERT_QUIET):
+        self.quiet = quiet
+        self.last_paging: float | None = None   # when the last sample in a paging state was taken
+        self.last: dict | None = None
+        self.count = 0
+
+    def update(self, t: float, state: str, title: str, body: str) -> dict | None:
+        if state not in PAGING_STATES:
+            return None
+        started = self.last_paging is None or t - self.last_paging >= self.quiet
+        self.last_paging = t
+        if not started:
+            return None
+        self.count += 1
+        self.last = {"id": self.count, "t": round(t), "state": state, "title": title, "body": body}
+        return self.last
+
+
+def alert_text(platform: str, p: dict, apps: list[dict], key: str) -> tuple[str, str]:
+    """(title, body) of the notification when paging starts: what happens and the largest apps to close."""
+    w = WORDS.get(platform, WORDS["mac"])
+    doing = "Paging" if platform == "windows" else "Swapping"
+    title = f"{doing} to disk started" if p["state"] == "now" else f"Reading memory back from {w['swap']}"
+    if p["state"] == "now":
+        body = f"{size(p['written'])} written to {w['swap']} in the last minute: the RAM is full."
+    else:
+        body = f"{size(p['read'])} read back from disk in the last minute: apps are waiting on the disk."
+    big = sorted(apps, key=lambda a: a.get(key) or 0, reverse=True)[:3]
+    if big:
+        body += " Largest: " + ", ".join(f"{a['name']} {size(a.get(key))}" for a in big) + "."
+    return title, body
+
+
 class History:
     """The last hour, one point every `every` seconds: totals for the chart, and each app's memory for its
     trend line."""

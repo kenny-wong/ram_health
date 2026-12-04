@@ -303,5 +303,47 @@ class PagingTest(unittest.TestCase):
         self.assertEqual(paging(written=GiB, read=GiB, available=GiB)["state"], "now")
 
 
+class PagingAlertsTest(unittest.TestCase):
+    def run_states(self, states, every=3, quiet=600):
+        a = model.PagingAlerts(quiet=quiet)
+        return a, [a.update(i * every, st, "T", "B") for i, st in enumerate(states)]
+
+    def test_one_alert_when_paging_starts(self):
+        a, out = self.run_states(["calm", "soon", "now", "now", "reading", "now"])
+        self.assertEqual([o["id"] if o else None for o in out], [None, None, 1, None, None, None])
+        self.assertEqual(a.last["state"], "now")
+
+    def test_soon_is_no_alert(self):
+        a, out = self.run_states(["soon"] * 5)
+        self.assertEqual(out, [None] * 5)
+        self.assertIsNone(a.last)
+
+    def test_stopping_and_starting_again_soon_is_one_episode(self):
+        a, out = self.run_states(["now", "calm", "calm", "now"], every=60)
+        self.assertEqual([bool(o) for o in out], [True, False, False, False])
+
+    def test_a_new_alert_after_a_quiet_spell(self):
+        a = model.PagingAlerts(quiet=600)
+        self.assertTrue(a.update(0, "now", "T", "B"))
+        self.assertIsNone(a.update(500, "calm", "T", "B"))
+        self.assertIsNone(a.update(599, "now", "T", "B"))     # paged 599 s after the last paging: same episode
+        self.assertEqual(a.update(1300, "reading", "T", "B")["id"], 2)
+
+    def test_alert_text_names_the_largest_apps(self):
+        p = {"state": "now", "written": 300 * MiB, "read": 0}
+        apps = [{"name": "Small", "in_ram": MiB}, {"name": "Big", "in_ram": 4 * GiB}, {"name": "Mid", "in_ram": GiB},
+                {"name": "Tiny", "in_ram": 0}]
+        title, body = model.alert_text("windows", p, apps, "in_ram")
+        self.assertEqual(title, "Paging to disk started")
+        self.assertIn("300 MB written to the page file", body)
+        self.assertIn("Largest: Big 4 GB, Mid 1 GB, Small 1 MB.", body)
+
+    def test_alert_text_for_reads_and_macs(self):
+        title, body = model.alert_text("mac", {"state": "reading", "written": 0, "read": 80 * MiB}, [], "mem")
+        self.assertEqual(title, "Reading memory back from swap")
+        self.assertIn("80 MB read back", body)
+        self.assertNotIn("Largest", body)
+
+
 if __name__ == "__main__":
     unittest.main()

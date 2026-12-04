@@ -332,6 +332,7 @@ function renderPaging(st) {
     s.minutes ? `${w.Paging} out in <b>${s.minutes}</b> ${s.minutes === 1 ? "minute" : "minutes"} of ${lastMins}, last at <b>${at(s.last)}</b>; ${fmt(s.out)} written in all.` :
     `No ${w.win ? "paging" : "swapping"} out in ${lastMins}.`;
   if (bars.length && s.in) sum += ` ${fmt(s.in)} ${p.exact_reads ? "read back from swap" : "read from disk, programs and files included"}.`;
+  if (st.desktop) sum += ` A desktop notification appears when ${w.win ? "paging" : "swapping"} starts, also with this window closed (switch it in the tray icon's menu).`;
   setHtml("#paging-summary", sum);
 }
 function renderPagingChart(st, w) {

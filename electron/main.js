@@ -3,10 +3,13 @@
 // The installed app runs the Python that comes with the installer (resources/python, copied from a Python
 // install by scripts/bundle-python.mjs) and the code in resources/app, so the PC needs no Python of its own.
 // A development copy (`npm run app`) runs the repo's code with the Python on PATH.
+//
+// Closing the window keeps the app in the tray, where it goes on watching: when paging to disk starts, the server
+// raises an alert (GET /api/paging) and the app shows it once as a desktop notification.
 
-import { app, BrowserWindow, Menu, dialog, shell } from 'electron';
+import { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, shell } from 'electron';
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +21,12 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CODE = app.isPackaged ? join(process.resourcesPath, 'app') : ROOT;
 const STATE = join(process.env.LOCALAPPDATA || app.getPath('appData'), app.isPackaged ? NAME : `${NAME} (development)`);
 const devIcon = join(ROOT, 'build', 'icon.png');
+const ICON = join(CODE, 'web', 'icon-192.png');    // in resources/app/web when installed
+const SETTINGS = join(STATE, 'settings.json');
+const POLL_MS = 5000;
+const HIDDEN = process.argv.includes('--hidden'); // started with Windows: tray only, no window
+const LOGIN_ARGS = ['--hidden'];
+const STARTED = Date.now() / 1000;
 
 app.setPath('userData', join(STATE, 'window'));
 app.setAppUserModelId(app.isPackaged ? 'io.github.kenny-wong.ram-health' : 'io.github.kenny-wong.ram-health.dev');
@@ -25,6 +34,26 @@ app.setAppUserModelId(app.isPackaged ? 'io.github.kenny-wong.ram-health' : 'io.g
 let win = null;
 let server = null;
 let quitting = false;
+let tray = null;
+let address = null;
+let settings = loadSettings();
+const shown = new Set();   // alerts already shown, as "<server start>:<id>"
+
+function loadSettings() {
+  const defaults = { notify: true, trayHintShown: false };
+  try {
+    return { ...defaults, ...JSON.parse(readFileSync(SETTINGS, 'utf8')) };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveSettings() {
+  try {
+    mkdirSync(STATE, { recursive: true });
+    writeFileSync(SETTINGS, JSON.stringify(settings, null, 2));
+  } catch { /* settings stay for this run only */ }
+}
 
 function python() {
   const bundled = join(process.resourcesPath, 'python', 'pythonw.exe');
@@ -115,21 +144,116 @@ function openWindow(address) {
     if (input.key === 'F12' || (input.control && input.shift && input.key.toLowerCase() === 'i')) { win.webContents.toggleDevTools(); event.preventDefault(); }
   });
   win.on('page-title-updated', (event) => event.preventDefault());
+  // closing hides the window: the tray icon stays and paging notifications go on
+  win.on('close', (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    win.hide();
+    if (!settings.trayHintShown) {
+      notify('RAM Health is still running', 'It keeps watching for paging in the tray. Right-click its icon there to quit.');
+      settings.trayHintShown = true;
+      saveSettings();
+    }
+  });
+  win.on('session-end', () => { quitting = true; });
   win.on('closed', () => { win = null; });
   win.loadURL(address);
+}
+
+function showWindow() {
+  if (!address) return;
+  if (!win) return openWindow(address);
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function notify(title, body) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body, icon: existsSync(ICON) ? ICON : undefined });
+  n.on('click', showWindow);
+  n.show();
+}
+
+// ---------------------------------------------------------------- tray and paging notifications
+
+function startsWithWindows() {
+  return app.isPackaged && app.getLoginItemSettings({ args: LOGIN_ARGS }).openAtLogin;
+}
+
+function trayMenu() {
+  return Menu.buildFromTemplate([
+    { label: 'Open RAM Health', click: showWindow },
+    { type: 'separator' },
+    {
+      label: 'Paging notifications', type: 'checkbox', checked: settings.notify,
+      click: (item) => { settings.notify = item.checked; saveSettings(); },
+    },
+    {
+      label: 'Start with Windows', type: 'checkbox', checked: startsWithWindows(), enabled: app.isPackaged,
+      click: (item) => {
+        app.setLoginItemSettings({ openAtLogin: item.checked, args: LOGIN_ARGS });
+        tray.setContextMenu(trayMenu());
+      },
+    },
+    { label: 'Send a test notification', click: testNotification },
+    { type: 'separator' },
+    { label: 'Quit RAM Health', click: () => app.quit() },
+  ]);
+}
+
+function makeTray() {
+  const image = nativeImage.createFromPath(existsSync(ICON) ? ICON : devIcon).resize({ width: 16, height: 16 });
+  tray = new Tray(image);
+  tray.setToolTip(app.isPackaged ? NAME : `${NAME} (dev)`);
+  tray.setContextMenu(trayMenu());
+  tray.on('click', showWindow);
+}
+
+async function pagingStatus() {
+  const r = await fetch(`${address}api/paging`);
+  return r.ok ? r.json() : null;
+}
+
+async function testNotification() {
+  let now = '';
+  try {
+    const p = await pagingStatus();
+    if (p?.ready) now = ` Right now: ${p.title}.`;
+  } catch { /* the server is restarting */ }
+  notify('RAM Health: test notification', `A notification like this appears when paging to disk starts.${now}`);
+}
+
+async function watchPaging() {
+  try {
+    const p = await pagingStatus();
+    if (p?.ready) {
+      tray?.setToolTip(`${app.isPackaged ? NAME : `${NAME} (dev)`}: ${p.title}`);
+      const a = p.alert;
+      const key = a && `${p.started}:${a.id}`;
+      // only alerts raised while this app runs, each once
+      if (a && !shown.has(key) && a.t >= STARTED - 5) {
+        shown.add(key);
+        if (settings.notify) notify(a.title, a.body);
+      }
+    }
+  } catch { /* the server is restarting; try again at the next tick */ }
+  setTimeout(watchPaging, POLL_MS);
 }
 
 async function start() {
   Menu.setApplicationMenu(null);
   const port = await freePort(PORT);
-  const address = `http://127.0.0.1:${port}/`;
+  address = `http://127.0.0.1:${port}/`;
   server = startServer(port);
   if (!(await waitUp(address))) {
     dialog.showErrorBox(NAME, `The RAM Health server didn’t answer within 20 seconds.\n\n${logTail()}`);
     app.exit(1);
     return;
   }
-  openWindow(address);
+  makeTray();
+  if (!HIDDEN) openWindow(address);
+  watchPaging();
 }
 
 function stopServer() {
@@ -140,12 +264,8 @@ function stopServer() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  });
-  app.on('window-all-closed', () => app.quit());
+  app.on('second-instance', showWindow);
+  app.on('window-all-closed', () => { /* stays in the tray */ });
   app.on('before-quit', stopServer);
   app.on('will-quit', stopServer);
   app.whenReady().then(start).catch((err) => {
