@@ -5,14 +5,16 @@
 // A development copy (`npm run app`) runs the repo's code with the Python on PATH.
 //
 // Closing the window keeps the app in the tray, where it goes on watching: when paging to disk starts, the server
-// raises an alert (GET /api/paging) and the app shows it once as a desktop notification.
+// raises an alert (GET /api/paging) and the app shows it once as a desktop notification. The tray icon shows the
+// GPU's power draw in watts (drawn by tray-icon.js), with the GPU's figures in its tooltip.
 
-import { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, shell } from 'electron';
+import { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, screen, shell } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { wattsIcon, wattsText } from './tray-icon.js';
 
 const NAME = 'RAM Health';
 // 7789 is the scripts' (ram_health.cmd, ram_health.sh), so the installed app and a development copy run beside it.
@@ -40,7 +42,7 @@ let settings = loadSettings();
 const shown = new Set();   // alerts already shown, as "<server start>:<id>"
 
 function loadSettings() {
-  const defaults = { notify: true, trayHintShown: false };
+  const defaults = { notify: true, trayHintShown: false, trayWatts: true };
   try {
     return { ...defaults, ...JSON.parse(readFileSync(SETTINGS, 'utf8')) };
   } catch {
@@ -196,6 +198,10 @@ function trayMenu() {
         tray.setContextMenu(trayMenu());
       },
     },
+    {
+      label: 'Show GPU watts in the tray', type: 'checkbox', checked: settings.trayWatts,
+      click: (item) => { settings.trayWatts = item.checked; saveSettings(); updateTray(lastStatus); },
+    },
     { label: 'Send a test notification', click: testNotification },
     { type: 'separator' },
     { label: 'Quit RAM Health', click: () => app.quit() },
@@ -227,13 +233,37 @@ async function showTrayIconOnTaskbar(tries = 6) {
   await reg(['add', key, '/v', 'IsPromoted', '/t', 'REG_DWORD', '/d', '1', '/f']);
 }
 
+const appIcon = () => nativeImage.createFromPath(existsSync(ICON) ? ICON : devIcon).resize({ width: 16, height: 16 });
+let trayIconKey = 'app';
+let lastStatus = null;
+
 function makeTray() {
-  const image = nativeImage.createFromPath(existsSync(ICON) ? ICON : devIcon).resize({ width: 16, height: 16 });
-  tray = new Tray(image);
+  tray = new Tray(appIcon());
   tray.setToolTip(app.isPackaged ? NAME : `${NAME} (dev)`);
   tray.setContextMenu(trayMenu());
   tray.on('click', showWindow);
+  screen.on('display-metrics-changed', () => { trayIconKey = ''; updateTray(lastStatus); });   // scaling changed
   showTrayIconOnTaskbar();
+}
+
+/** The tray icon and tooltip from the server's status: the GPU's watts when it reports them and the setting is
+ * on, else the app's icon. The icon is drawn at the screen's scaling (16 px at 100%, 24 at 150%, 32 at 200%) and
+ * only when its figure, colour or size changed. */
+function updateTray(p) {
+  if (!tray) return;
+  const gpu = p?.gpu;
+  const watts = settings.trayWatts && gpu && gpu.power_w != null;
+  const scale = screen.getPrimaryDisplay().scaleFactor || 1;
+  const size = Math.round(16 * scale);
+  const key = watts ? `${wattsText(gpu.power_w)}|${gpu.level}|${size}` : 'app';
+  if (key !== trayIconKey) {
+    trayIconKey = key;
+    tray.setImage(watts ? nativeImage.createFromBuffer(wattsIcon(gpu, size), { scaleFactor: scale }) : appIcon());
+  }
+  const name = app.isPackaged ? NAME : `${NAME} (dev)`;
+  const lines = [p?.ready ? `${name}: ${p.title}` : name];
+  if (gpu) lines.push(gpu.text);
+  tray.setToolTip(lines.join('\n').slice(0, 127));   // Windows cuts tooltips at 127 characters
 }
 
 async function pagingStatus() {
@@ -254,7 +284,8 @@ async function watchPaging() {
   try {
     const p = await pagingStatus();
     if (p?.ready) {
-      tray?.setToolTip(`${app.isPackaged ? NAME : `${NAME} (dev)`}: ${p.title}`);
+      lastStatus = p;
+      updateTray(p);
       const a = p.alert;
       const key = a && `${p.started}:${a.id}`;
       // only alerts raised while this app runs, each once

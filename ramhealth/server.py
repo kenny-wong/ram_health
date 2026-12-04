@@ -111,11 +111,13 @@ class Sampler:
             self.alerts.update(now, p["state"], title, body)
 
     def paging_status(self) -> dict:
-        """What the desktop app polls for: the state now and the last alert, which it shows once by id."""
+        """What the desktop app polls for: the state now, the last alert, which it shows once by id, and the main
+        GPU's power and temperature for its tray icon."""
         with self.lock:
             p, alert = dict(self.paging), self.alerts.last
+            gpus = self.sample.get("gpus") or []
         return {"ready": bool(p), "started": version.RUNNING["started"], "state": p.get("state"),
-                "title": p.get("title"), "detail": p.get("detail"), "alert": alert}
+                "title": p.get("title"), "detail": p.get("detail"), "alert": alert, "gpu": gpu.tray(gpus)}
 
     def measure_split_now(self) -> None:
         self._split_wake.set()
