@@ -59,6 +59,7 @@ class Sampler:
         self.error = ""
         self.updated = 0.0
         self.swapouts: deque[tuple[float, int]] = deque(maxlen=60)
+        self.swapins: deque[tuple[float, int]] = deque(maxlen=60)
         self.history = model.History()
         # macOS: pid -> (in RAM, compressed or swapped) from vmmap
         self.split: dict[int, tuple[int, int]] = {}
@@ -78,10 +79,12 @@ class Sampler:
                 with self.lock:
                     self.sample, self.error, self.updated = sample, "", now
                     self.swapouts.append((now, sample["swapouts"]))
+                    self.swapins.append((now, sample.get("swapins", 0)))
                     procs = model.apply_split(sample["procs"], self.split)
                 apps = model.group_apps(procs)
                 self.history.add(now, {"used": sample["used"], "needed": sample["demand"]["needed"],
-                                       "compressed": sample["compressed"], "available": sample["available"]},
+                                       "compressed": sample["compressed"], "available": sample["available"],
+                                       "swapouts": sample["swapouts"], "swapins": sample.get("swapins", 0)},
                                  apps, self.collector.sort)
             except Exception as e:
                 traceback.print_exc()
@@ -121,6 +124,8 @@ def view(sampler: Sampler) -> dict:
         s, error, updated = dict(sampler.sample), sampler.error, sampler.updated
         split, split_updated = dict(sampler.split), sampler.split_updated
         swapouts = list(sampler.swapouts)
+        swapins = list(sampler.swapins)
+        points = list(sampler.history.points)
     base = {"name": NAME, "platform": c.platform, "os": c.os, "ram": c.ram, "columns": c.columns, "sort": c.sort,
             "version": version.view(), "error": error, "updated": updated}
     if not s:
@@ -131,6 +136,10 @@ def view(sampler: Sampler) -> dict:
     swapped = model.swapped_recently(swapouts)
     verdict, reason, leftover = model.verdict(c.platform, s["pressure"], swapped, s["swap"]["used"],
                                               s["swap"]["total"])
+    bars = model.paging_bars(points)
+    paging = {**model.paging(c.platform, swapped, model.swapped_recently(swapins), s["available"], c.ram,
+                             s["pressure"], points, c.exact_reads),
+              "exact_reads": c.exact_reads, "bars": bars, "summary": model.paging_summary(bars)}
     return {
         **base,
         "ready": True,
@@ -143,10 +152,11 @@ def view(sampler: Sampler) -> dict:
         "tiles": model.tiles(c.platform, {**s, "ram": c.ram}),
         "pressure": s["pressure"],
         "verdict": verdict, "reason": reason, "swap_leftover": leftover, "swapped_recently": swapped,
+        "paging": paging,
         "apps": apps,
         "total": model.sum_apps(f"All {len(s['procs'])} processes", apps),
         "split": {"updated": split_updated, "every": SPLIT_EVERY} if c.measures_split else None,
-        "history": list(sampler.history.points),
+        "history": points,
         "history_every": sampler.history.every,
     }
 

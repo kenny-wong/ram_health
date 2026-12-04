@@ -16,10 +16,13 @@ to install.
   see its processes. Sort by any column, or type in the search box to find an app or process by name or pid
   (press `/` to jump to it).
 - **The last hour:** a chart of memory in use, compressed memory, and what programs need against the RAM.
+- **Paging to disk:** whether memory is going to the page file (or swap) now, whether it soon will, and how much
+  RAM is left before it does, with a chart of what was written to and read back from disk in the last hour. The
+  header shows the same as a chip: *No paging*, *Paging soon*, *Reading page file* or *Paging now*.
 - **Memory needed vs RAM:** what all programs together have asked for compared with the physical RAM. On Windows
   that is the commit charge, compared with both the RAM and the commit limit.
 
-Version 1.2.1.
+Version 1.3.0.
 
 ## Run it
 
@@ -117,6 +120,17 @@ limit is RAM plus the page file, and why a page file in use is no problem on its
   File cache is left out, because macOS drops it as soon as memory is wanted.
 - **Memory tight / critical** comes from the kernel's own memory pressure level and from what was written to
   swap in the last minute.
+
+### Paging to disk
+
+- **Paging now:** more than 64 MB of memory was written to the page file (or swap) in the last minute.
+- **Reading page file / swap:** more than 32 MB was read back from disk in the last minute, so apps are waiting on
+  the disk. On Windows this figure (*Pages Input/sec*) also counts programs and files being loaded, so it counts
+  as paging only while RAM is short; the chart draws such reads lighter.
+- **Paging soon:** on Windows, available RAM is under about 15% of the RAM, under the ~10% where Windows starts
+  writing memory to the page file, or falling fast enough to get there within 10 minutes at its pace over the
+  last 5 minutes (the panel says how many minutes). On a Mac, the kernel reports memory pressure.
+- **Not paging:** none of these; on Windows the panel says how much RAM is left before paging starts.
 
 Swap or page file in use is no sign on its own. A page stays there until its program touches it again, so it can
 stay full long after memory came back. RAM Health warns only when the system is writing there *now*, and notes

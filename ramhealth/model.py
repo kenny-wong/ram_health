@@ -7,6 +7,8 @@ A sample (from mac.py or windows.py) holds, in bytes:
   are None when not measured (macOS measures them with vmmap every few minutes).
 - segments: where the physical RAM is now, adding up to the RAM.
 - swapouts: bytes written to swap or the page file since boot, a counter.
+- swapins: bytes read back from disk since boot, a counter (macOS: swap only; Windows: page file and files
+  mapped into memory, such as programs being loaded).
 - pressure: {"level": normal | warning | critical | unknown, "why": kernel | available | commit, "detail"}.
 """
 from __future__ import annotations
@@ -118,6 +120,103 @@ def verdict(platform: str, pressure: dict, swapped_out: int | None, swap_used: i
             reason = f"Little memory is left ({pressure.get('detail', '')}). Close apps you don't need."
     leftover = swap_used if result == "ok" and swap_used >= LEFTOVER_SWAP else 0
     return result, reason, leftover
+
+
+# ---------------------------------------------------------------- paging: now, soon, and the last hour
+
+PAGING_AT = 0.10       # Windows starts writing memory to the page file when available RAM falls under about this share
+CLOSE_AT = 0.15        # available RAM under this share: close to paging
+SOON = 10 * 60         # paging expected within this many seconds at the present pace: "soon"
+TREND_WINDOW = 5 * 60  # seconds of history the pace of available RAM is measured over
+READING = 32 * MiB     # read back from disk within SWAP_WINDOW: above this, apps are waiting on the disk
+PAGED_POINT = 8 * MiB  # written in one history point (10 s): that point counts as paging
+
+
+def time_to_paging(points: list[dict], at: int, window: float = TREND_WINDOW) -> float | None:
+    """Seconds until available RAM falls to `at` bytes, at the pace it fell over the last `window` seconds of
+    history points ({t, available}); 0 when it is already there, None when it isn't falling."""
+    if not points:
+        return None
+    if points[-1]["available"] <= at:
+        return 0
+    recent = [p for p in points if p["t"] >= points[-1]["t"] - window]
+    if len(recent) < 3 or recent[-1]["t"] - recent[0]["t"] < 30:
+        return None
+    n = len(recent)
+    mt = sum(p["t"] for p in recent) / n
+    ma = sum(p["available"] for p in recent) / n
+    var = sum((p["t"] - mt) ** 2 for p in recent)
+    slope = sum((p["t"] - mt) * (p["available"] - ma) for p in recent) / var if var else 0
+    if slope >= -MiB / 60:          # falling by less than 1 MB a minute is not falling
+        return None
+    return (recent[-1]["available"] - at) / -slope
+
+
+def paging_bars(points: list[dict]) -> list[dict]:
+    """[{t, out, in}]: bytes written to and read back from disk between one history point and the next, from the
+    points' running counters (swapouts, swapins). A counter that went back (restart) gives 0."""
+    bars = []
+    for prev, p in zip(points, points[1:]):
+        bars.append({"t": p["t"],
+                     "out": max(0, p.get("swapouts", 0) - prev.get("swapouts", 0)),
+                     "in": max(0, p.get("swapins", 0) - prev.get("swapins", 0))})
+    return bars
+
+
+def paging_summary(bars: list[dict]) -> dict:
+    """How often it paged over the bars: the minutes with paging out in them and the time of the last bar."""
+    paged = [b["t"] for b in bars if b["out"] >= PAGED_POINT]
+    return {"minutes": len({int(t // 60) for t in paged}), "last": paged[-1] if paged else None,
+            "out": sum(b["out"] for b in bars), "in": sum(b["in"] for b in bars)}
+
+
+def paging(platform: str, written: int | None, read: int | None, available: int, ram: int, pressure: dict,
+           points: list[dict], exact_reads: bool) -> dict:
+    """What the page says about paging (swapping): whether memory is going to disk now, whether it soon will,
+    and how much room is left. `written` / `read`: bytes written to / read back from disk over the last minute.
+    `exact_reads`: the read figure counts swap only (macOS); on Windows it also counts programs and files being
+    loaded from disk, so a read alone counts as paging only when RAM is short."""
+    w = WORDS.get(platform, WORDS["mac"])
+    win = platform == "windows"
+    written, read = written or 0, read or 0
+    at = int(PAGING_AT * ram)
+    if win:
+        short = available < at
+        close = available < CLOSE_AT * ram
+    else:
+        short = pressure.get("level") in ("warning", "critical")
+        close = short
+    eta = time_to_paging(points, at) if win else None
+    out = {"written": written, "read": read, "available": available, "at": at if win else None,
+           "headroom": max(0, available - at) if win else None, "eta": eta}
+
+    if written > SWAPPING:
+        state, title = "now", "Paging out now"
+        detail = (f"{size(written)} of memory was written to {w['swap']} in the last minute, because the RAM is "
+                  "full. Apps whose memory went there are slow the next time they use it.")
+    elif read > READING and (exact_reads or short):
+        state, title = "reading", f"Reading memory back from {w['swap']}"
+        detail = (f"{size(read)} was read back from disk in the last minute: apps are waiting on the disk for "
+                  "memory that was paged out earlier.")
+    elif short:
+        state, title = "soon", "Paging is about to start"
+        detail = (f"Only {size(available)} of RAM is available. Windows starts writing memory to the page file "
+                  f"under about {size(at)}." if win else
+                  "macOS reports memory pressure: it is compressing memory and will swap if that isn't enough.")
+    elif eta is not None and eta < SOON:
+        state, title = "soon", "Paging may start soon"
+        detail = (f"Available RAM is falling. At its pace over the last minutes it reaches {size(at)} in about "
+                  f"{max(1, round(eta / 60))} min, and then Windows starts paging. Close apps you don't need.")
+    elif close:
+        state, title = "soon", "Close to paging"
+        detail = (f"{size(available - at)} of RAM is left before Windows starts writing memory to the page file "
+                  f"(under about {size(at)} available).")
+    else:
+        state, title = "calm", "Not paging"
+        detail = (f"{size(available - at)} of RAM to spare before Windows starts writing memory to the page file "
+                  f"(it does under about {size(at)} available)." if win else
+                  "macOS has room. It compresses memory first and swaps only when that isn't enough.")
+    return {**out, "state": state, "title": title, "detail": detail}
 
 
 def size(b: int | None) -> str:

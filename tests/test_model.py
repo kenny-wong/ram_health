@@ -183,5 +183,125 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual([p["used"] for p in h.points], [2, 3, 4])
 
 
+def avail(values, every=10):
+    """History points with these available-RAM figures, `every` seconds apart."""
+    return [{"t": i * every, "available": v} for i, v in enumerate(values)]
+
+
+class TimeToPagingTest(unittest.TestCase):
+    def test_steady_is_none(self):
+        self.assertIsNone(model.time_to_paging(avail([8 * GiB] * 30), GiB))
+
+    def test_falling_gives_the_minutes_left(self):
+        # falls 100 MB every 10 s = 600 MB a minute; 6 GB above the mark is about 10 minutes
+        pts = avail([7 * GiB + 3000 * MiB - i * 100 * MiB for i in range(31)])
+        left = pts[-1]["available"] - GiB
+        self.assertAlmostEqual(model.time_to_paging(pts, GiB), left / (10 * MiB), delta=1)
+
+    def test_already_there_is_zero(self):
+        self.assertEqual(model.time_to_paging(avail([GiB // 2]), GiB), 0)
+
+    def test_needs_half_a_minute_of_points(self):
+        self.assertIsNone(model.time_to_paging(avail([5 * GiB, 4 * GiB]), GiB))
+
+    def test_rising_is_none(self):
+        self.assertIsNone(model.time_to_paging(avail([GiB * 2 + i * 50 * MiB for i in range(30)]), GiB))
+
+    def test_only_the_window_counts(self):
+        # an old fall followed by five steady minutes is not falling now
+        pts = avail([20 * GiB - i * GiB for i in range(10)] + [10 * GiB] * 31)
+        self.assertIsNone(model.time_to_paging(pts, GiB))
+
+
+class PagingBarsTest(unittest.TestCase):
+    def test_differences_of_the_counters(self):
+        pts = [{"t": 0, "swapouts": 100, "swapins": 0}, {"t": 10, "swapouts": 150, "swapins": 30},
+               {"t": 20, "swapouts": 150, "swapins": 31}]
+        self.assertEqual(model.paging_bars(pts), [{"t": 10, "out": 50, "in": 30}, {"t": 20, "out": 0, "in": 1}])
+
+    def test_a_reset_counter_is_not_negative(self):
+        pts = [{"t": 0, "swapouts": 900}, {"t": 10, "swapouts": 5}]
+        self.assertEqual(model.paging_bars(pts), [{"t": 10, "out": 0, "in": 0}])
+
+    def test_old_points_without_counters(self):
+        self.assertEqual(model.paging_bars([{"t": 0}, {"t": 10}]), [{"t": 10, "out": 0, "in": 0}])
+
+    def test_summary_counts_minutes_with_paging(self):
+        bars = [{"t": 60, "out": 20 * MiB, "in": 0}, {"t": 70, "out": 9 * MiB, "in": MiB},
+                {"t": 200, "out": MiB, "in": 0}, {"t": 300, "out": 50 * MiB, "in": 0}]
+        s = model.paging_summary(bars)
+        self.assertEqual(s["minutes"], 2)       # 60-70 is one minute, 300 another; 1 MB at 200 is not paging
+        self.assertEqual(s["last"], 300)
+        self.assertEqual(s["out"], 80 * MiB)
+        self.assertEqual(s["in"], MiB)
+
+    def test_summary_of_a_quiet_hour(self):
+        self.assertEqual(model.paging_summary([{"t": 10, "out": 0, "in": 0}])["last"], None)
+
+
+RAM = 32 * GiB
+
+
+def paging(written=0, read=0, available=12 * GiB, platform="windows", level="normal", points=None, exact=False):
+    return model.paging(platform, written, read, available, RAM, pressure(level, "available"),
+                        points if points is not None else avail([available] * 3), exact)
+
+
+class PagingTest(unittest.TestCase):
+    def test_calm_says_how_much_room_is_left(self):
+        p = paging(available=12 * GiB)
+        self.assertEqual(p["state"], "calm")
+        self.assertEqual(p["at"], int(RAM * 0.10))
+        self.assertEqual(p["headroom"], 12 * GiB - int(RAM * 0.10))
+        self.assertIn("page file", p["detail"])
+
+    def test_writing_now(self):
+        p = paging(written=200 * MiB)
+        self.assertEqual(p["state"], "now")
+        self.assertIn("200 MB", p["detail"])
+
+    def test_a_little_writing_is_not_paging(self):
+        self.assertEqual(paging(written=10 * MiB)["state"], "calm")
+
+    def test_windows_reads_with_plenty_of_ram_are_programs_loading(self):
+        self.assertEqual(paging(read=500 * MiB, available=12 * GiB)["state"], "calm")
+
+    def test_windows_reads_while_ram_is_short_are_paging(self):
+        self.assertEqual(paging(read=500 * MiB, available=2 * GiB)["state"], "reading")
+
+    def test_mac_reads_count_on_their_own(self):
+        p = paging(read=500 * MiB, platform="mac", exact=True)
+        self.assertEqual(p["state"], "reading")
+        self.assertIn("swap", p["title"])
+
+    def test_short_of_ram_is_about_to_page(self):
+        p = paging(available=2 * GiB)
+        self.assertEqual(p["state"], "soon")
+        self.assertEqual(p["headroom"], 0)
+
+    def test_close_to_the_mark(self):
+        self.assertEqual(paging(available=4 * GiB)["state"], "soon")   # under 15% of 32 GB
+
+    def test_falling_fast_is_soon_with_minutes(self):
+        pts = avail([12 * GiB - i * 300 * MiB for i in range(31)])   # 1.8 GB a minute
+        p = paging(available=pts[-1]["available"], points=pts)
+        self.assertEqual(p["state"], "soon")
+        self.assertIn("min", p["detail"])
+        self.assertLess(p["eta"], model.SOON)
+
+    def test_falling_slowly_stays_calm(self):
+        pts = avail([20 * GiB - i * 5 * MiB for i in range(31)])
+        self.assertEqual(paging(available=pts[-1]["available"], points=pts)["state"], "calm")
+
+    def test_mac_goes_by_the_kernels_pressure(self):
+        self.assertEqual(paging(platform="mac", available=GiB // 4, exact=True)["state"], "calm")
+        p = paging(platform="mac", level="warning", exact=True)
+        self.assertEqual(p["state"], "soon")
+        self.assertIsNone(p["headroom"])
+
+    def test_writing_wins_over_everything(self):
+        self.assertEqual(paging(written=GiB, read=GiB, available=GiB)["state"], "now")
+
+
 if __name__ == "__main__":
     unittest.main()

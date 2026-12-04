@@ -18,6 +18,7 @@
     <span class="brand"><img src="/static/icon.svg" alt="" width="20" height="20">RAM Health</span>
     <span id="machine" class="machine"></span>
     <span id="verdict" class="pill">…</span>
+    <span id="paging-pill" class="pill hidden"></span>
     <span id="verdict-reason" class="small muted reason"></span>
     <span class="spacer"></span>
     <span id="updated" class="updated"></span>
@@ -50,6 +51,22 @@
       </div>
     </section>
   </div>
+
+  <section class="panel" id="paging-panel">
+    <div class="head"><h2 id="paging-title">Paging to disk</h2><span class="spacer"></span><span id="paging-state" class="pill"></span></div>
+    <div class="body paging">
+      <div class="paging-now">
+        <div id="paging-head" class="paging-head"></div>
+        <p id="paging-detail" class="paging-detail"></p>
+        <div id="paging-stats" class="stats"></div>
+      </div>
+      <div class="paging-hour">
+        <div id="paging-chart" class="paging-chart"></div>
+        <div id="paging-legend"></div>
+        <div id="paging-summary" class="muted small"></div>
+      </div>
+    </div>
+  </section>
 
   <section id="demand" class="panel"></section>
 
